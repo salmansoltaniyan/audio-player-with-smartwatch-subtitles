@@ -13,6 +13,18 @@ object LessonStore {
     /** The user's playlists. */
     val playlists = MutableStateFlow<List<Playlist>>(emptyList())
 
+    /** Saved phrases extracted from lessons. */
+    val savedPhrases = MutableStateFlow<List<SavedPhrase>>(emptyList())
+
+    /** Whether the player is currently playing the Saved phrases queue. */
+    val savedMode = MutableStateFlow(false)
+
+    /** Id of the SavedPhrase currently being played in Saved mode, or null. */
+    val savedPlayingId = MutableStateFlow<String?>(null)
+
+    /** Short status label for the active step in Saved mode (e.g. "Persian", "Pause"). */
+    val savedStepLabel = MutableStateFlow("")
+
     /** The lessons loaded into the player. Set by MainActivity before it sets the media items. */
     val queue = MutableStateFlow<PlayQueue?>(null)
 

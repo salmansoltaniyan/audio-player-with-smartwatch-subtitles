@@ -13,8 +13,11 @@ object Protocol {
     /** Watch -> phone. UTF-8 JSON {"visible", "version"}. */
     const val PATH_WATCH_STATE = "/lesson/watch_state"
 
-    /** Watch -> phone. UTF-8 command: "prev", "repeat", "next" or "toggle". */
+    /** Watch -> phone. UTF-8 command: "prev", "repeat", "next", "toggle" or "save". */
     const val PATH_COMMAND = "/lesson/command"
+
+    /** Phone -> watch. UTF-8 JSON {"status": "saved" | "already_saved" | "no_pair" | "error"}. */
+    const val PATH_SAVE_FEEDBACK = "/lesson/save_feedback"
 
     /** Phone -> watch channel: 8-byte length, then the watch APK. */
     const val PATH_APK = "/lesson/apk"

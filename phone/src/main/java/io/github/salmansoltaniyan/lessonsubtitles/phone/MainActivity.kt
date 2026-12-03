@@ -63,6 +63,9 @@ class MainActivity : AppCompatActivity() {
         private set
     lateinit var playlistsPanel: PlaylistsPanel
         private set
+    lateinit var savedPanel: SavedPanel
+        private set
+    private lateinit var savePhraseButton: Button
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private val controller: MediaController?
@@ -96,7 +99,10 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional */ }
 
     private val playerListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) = refreshPlayButtons()
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            refreshPlayButtons()
+            savedPanel.refreshPlayState(isPlaying)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -140,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         panels = mapOf(
             R.id.nav_player to findViewById(R.id.playerPanel),
             R.id.nav_playlists to findViewById(R.id.playlistsPanel),
+            R.id.nav_saved to findViewById(R.id.savedPanel),
             R.id.nav_library to findViewById(R.id.libraryPanel),
         )
         bottomNav.setOnItemSelectedListener { item ->
@@ -152,9 +159,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.nextButton).setOnClickListener { nextSegment() }
         findViewById<Button>(R.id.prevLessonButton).setOnClickListener { previousLesson() }
         findViewById<Button>(R.id.nextLessonButton).setOnClickListener { nextLesson() }
+        savePhraseButton = findViewById(R.id.savePhraseButton)
+        savePhraseButton.setOnClickListener { saveCurrentPhrase() }
         playButton.setOnClickListener { togglePlay() }
         miniPlay.setOnClickListener { togglePlay() }
-        miniTitle.setOnClickListener { bottomNav.selectedItemId = R.id.nav_player }
+        miniTitle.setOnClickListener {
+            bottomNav.selectedItemId = if (LessonStore.savedMode.value) R.id.nav_saved else R.id.nav_player
+        }
         endModeButton.setOnClickListener { chooseEndMode() }
         refreshEndModeButton()
         speedButton.setOnClickListener { chooseSpeed() }
@@ -176,9 +187,10 @@ class MainActivity : AppCompatActivity() {
 
         libraryPanel = LibraryPanel(this, findViewById(R.id.libraryPanel))
         playlistsPanel = PlaylistsPanel(this, findViewById(R.id.playlistsPanel))
+        savedPanel = SavedPanel(this, findViewById(R.id.savedPanel))
 
         onBackPressedDispatcher.addCallback(this) {
-            if (playlistsPanel.onBack() || libraryPanel.onBack()) return@addCallback
+            if (playlistsPanel.onBack() || libraryPanel.onBack() || savedPanel.onBack()) return@addCallback
             isEnabled = false
             onBackPressedDispatcher.onBackPressed()
             isEnabled = true
@@ -202,6 +214,19 @@ class MainActivity : AppCompatActivity() {
                 launch { LessonStore.positionMs.collect { showTime() } }
                 launch { LessonStore.durationMs.collect { showTime() } }
                 launch {
+                    combine(
+                        LessonStore.savedMode,
+                        LessonStore.savedPlayingId,
+                        LessonStore.savedStepLabel,
+                        LessonStore.savedPhrases,
+                    ) { _, _, _, _ -> }.collect {
+                        refreshMiniBar()
+                        if (LessonStore.savedMode.value) {
+                            showSegment(LessonStore.lesson.value, LessonStore.currentIndex.value, LessonStore.currentFile.value)
+                        }
+                    }
+                }
+                launch {
                     LessonStore.watchConnected.collect { connected ->
                         watchStatus.setText(
                             when (connected) {
@@ -221,6 +246,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             libraryPanel.showFolder(null)
             playlistsPanel.render()
+            lifecycleScope.launch { SavedPhrases.load(this@MainActivity, null) }
             bottomNav.selectedItemId = R.id.nav_library
         }
     }
@@ -234,6 +260,7 @@ class MainActivity : AppCompatActivity() {
             val c = controller ?: return@addListener
             c.addListener(playerListener)
             refreshPlayButtons()
+            savedPanel.refreshPlayState(c.isPlaying)
             restoreLastPlayed()
         }, ContextCompat.getMainExecutor(this))
 
@@ -254,11 +281,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshMiniBar() {
+        val selectedTab = bottomNav.selectedItemId
+        if (selectedTab == R.id.nav_player || selectedTab == R.id.nav_saved) {
+            miniBar.visibility = View.GONE
+            return
+        }
+        if (LessonStore.savedMode.value) {
+            val active = LessonStore.savedPhrases.value.firstOrNull { it.id == LessonStore.savedPlayingId.value }
+            miniBar.visibility = if (active != null) View.VISIBLE else View.GONE
+            miniTitle.text = active?.primaryText ?: getString(R.string.tab_saved)
+            return
+        }
         val file = LessonStore.currentFile.value
-        val onPlayer = bottomNav.selectedItemId == R.id.nav_player
-        miniBar.visibility = if (!onPlayer && file != null) View.VISIBLE else View.GONE
+        miniBar.visibility = if (file != null) View.VISIBLE else View.GONE
         miniTitle.text = file?.title ?: ""
     }
+
+    fun isPlayerPlaying(): Boolean = controller?.isPlaying == true
 
     // ---- Lessons folder ----
 
@@ -273,6 +312,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 LessonStore.library.value = Library.scan(this@MainActivity, folder)
                 LessonStore.playlists.value = Playlists.load(this@MainActivity, folder)
+                SavedPhrases.load(this@MainActivity, folder)
             } catch (e: Exception) {
                 toast(getString(R.string.folder_error, e.message ?: e.javaClass.simpleName))
             } finally {
@@ -382,6 +422,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Goes to the start of the current segment, or to the previous one if we are already near its start. */
     private fun previousSegment() {
+        if (LessonStore.savedMode.value) {
+            PlaybackService.instance?.stepSavedPhrase(-1)
+            return
+        }
         val c = controller ?: return
         val lesson = LessonStore.lesson.value ?: return
         val index = lesson.indexAt(c.currentPosition / 1000.0)
@@ -395,11 +439,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun nextSegment() {
+        if (LessonStore.savedMode.value) {
+            PlaybackService.instance?.stepSavedPhrase(+1)
+            return
+        }
         val c = controller ?: return
         val lesson = LessonStore.lesson.value ?: return
         val index = lesson.indexAt(c.currentPosition / 1000.0)
         val next = lesson.segments.getOrNull(index + 1) ?: return
         c.seekTo((next.start * 1000).toLong())
+    }
+
+    private fun saveCurrentPhrase() {
+        val service = PlaybackService.instance
+        if (service == null || !service.hasMedia) {
+            toast(getString(R.string.phrase_no_pair))
+            return
+        }
+        service.saveCurrentPhrase { outcome ->
+            val msgRes = when (outcome) {
+                SaveOutcome.SAVED -> R.string.phrase_saved
+                SaveOutcome.ALREADY_SAVED -> R.string.phrase_already_saved
+                SaveOutcome.NO_PAIR -> R.string.phrase_no_pair
+            }
+            toast(getString(msgRes))
+        }
     }
 
     private fun previousLesson() {
@@ -458,6 +522,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSegment(lesson: Lesson?, index: Int, file: LessonFile?) {
+        if (LessonStore.savedMode.value) {
+            val active = LessonStore.savedPhrases.value.firstOrNull { it.id == LessonStore.savedPlayingId.value }
+            queueInfo.text = getString(R.string.tab_saved)
+            lessonTitle.text = active?.lessonTitle ?: getString(R.string.tab_saved)
+            segmentText.text = active?.primaryText ?: ""
+            segmentText.textDirection = View.TEXT_DIRECTION_LTR
+            segmentInfo.text = active?.persianText ?: ""
+            savePhraseButton.isEnabled = false
+            showTime()
+            refreshMiniBar()
+            return
+        }
+        savePhraseButton.isEnabled = lesson != null && file != null
         val queue = LessonStore.queue.value
         val position = queue?.items?.indexOfFirst { it.relPath == file?.relPath } ?: -1
         queueInfo.text = if (queue == null || position < 0) "" else
@@ -482,6 +559,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTime() {
+        if (LessonStore.savedMode.value) {
+            seekBar.isEnabled = false
+            timeText.text = LessonStore.savedStepLabel.value
+            return
+        }
         val duration = LessonStore.durationMs.value
         val hasLesson = LessonStore.currentFile.value != null
         seekBar.isEnabled = hasLesson && duration > 0

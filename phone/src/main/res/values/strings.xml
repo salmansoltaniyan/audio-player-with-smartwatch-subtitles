@@ -5,6 +5,7 @@
     <!-- Tabs -->
     <string name="tab_player">Player</string>
     <string name="tab_playlists">Playlists</string>
+    <string name="tab_saved">Saved</string>
     <string name="tab_library">Library</string>
 
     <!-- Player -->
@@ -85,6 +86,31 @@
     <string name="file_not_found">Not found: %1$s</string>
     <string name="drag_to_reorder">Drag to reorder</string>
     <string name="remove_from_playlist">Remove from playlist</string>
+
+    <!-- Saved phrases -->
+    <string name="save_phrase">Save</string>
+    <string name="phrase_saved">Saved phrase</string>
+    <string name="phrase_already_saved">Already in Saved</string>
+    <string name="phrase_no_pair">No phrase at this position</string>
+    <string name="select">Select</string>
+    <string name="select_all">All</string>
+    <string name="saved_order_fa_nl">Persian → Dutch (off: Dutch → Persian)</string>
+    <string name="saved_pause_fa">FA ×</string>
+    <string name="saved_pause_nl">NL ×</string>
+    <string name="saved_loop">Loop</string>
+    <string name="saved_hint_empty">Tap the subtitle on your watch while a lesson plays (or tap Save in the Player) to bookmark phrases here.</string>
+    <plurals name="saved_hint_count">
+        <item quantity="one">%d saved phrase · tap to play · long-press to select</item>
+        <item quantity="other">%d saved phrases · tap to play · long-press to select</item>
+    </plurals>
+    <string name="saved_delete_confirm">Delete %1$d selected phrase(s)?</string>
+    <string name="saved_delete_one_confirm">Delete this saved phrase?</string>
+    <string name="saved_no_playable">None of the saved audio files could be found in the library.</string>
+    <string name="saved_step_fa">Persian</string>
+    <string name="saved_step_fa_pause">Pause after Persian</string>
+    <string name="saved_step_nl">Dutch</string>
+    <string name="saved_step_nl_pause">Pause after Dutch</string>
+    <string name="saved_step_ready">Tap Play to listen</string>
 
     <!-- Updates -->
     <string name="version">v%1$s</string>

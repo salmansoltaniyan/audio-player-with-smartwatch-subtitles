@@ -28,8 +28,11 @@ object WatchProtocol {
     /** Watch -> phone. UTF-8 JSON {"visible", "version"}. Sent when the watch app opens or closes. */
     const val PATH_WATCH_STATE = "/lesson/watch_state"
 
-    /** Watch -> phone. UTF-8 command: "prev", "repeat", "next" or "toggle". */
+    /** Watch -> phone. UTF-8 command: "prev", "repeat", "next", "toggle" or "save". */
     const val PATH_COMMAND = "/lesson/command"
+
+    /** Phone -> watch. UTF-8 JSON {"status": "saved" | "already_saved" | "no_pair" | "error"}. */
+    const val PATH_SAVE_FEEDBACK = "/lesson/save_feedback"
 
     /** Phone -> watch channel: 8-byte length, then the watch APK. */
     const val PATH_APK = "/lesson/apk"
@@ -73,6 +76,19 @@ object WatchLink {
             }
         }
         return opened
+    }
+
+    /** Sends a save result ("saved", "already_saved", "no_pair", "error") to all connected watches. */
+    suspend fun sendSaveFeedback(context: Context, status: String) {
+        val payload = JSONObject().put("status", status).toString().toByteArray(Charsets.UTF_8)
+        val messageClient = Wearable.getMessageClient(context.applicationContext)
+        for (node in connectedNodes(context)) {
+            try {
+                messageClient.sendMessage(node.id, WatchProtocol.PATH_SAVE_FEEDBACK, payload).await()
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not send save feedback to ${node.displayName}", e)
+            }
+        }
     }
 
     /** Sends the watch APK over a Data Layer channel. [onProgress] gets 0..100 on the main thread. */

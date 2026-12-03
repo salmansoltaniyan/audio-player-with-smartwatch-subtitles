@@ -27,6 +27,10 @@ object Prefs {
     private const val LAST_QUEUE = "last_queue"
     private const val LAST_LESSON = "last_lesson"
     private const val LAST_POSITION = "last_position"
+    private const val SAVED_PERSIAN_FIRST = "saved_persian_first"
+    private const val SAVED_AFTER_FA_MULT = "saved_after_fa_mult"
+    private const val SAVED_AFTER_NL_MULT = "saved_after_nl_mult"
+    private const val SAVED_LOOP = "saved_loop"
 
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -154,4 +158,26 @@ object Prefs {
         .putString(LAST_LESSON, last.lessonPath)
         .putLong(LAST_POSITION, last.positionMs)
         .apply()
+
+    // ---- Saved phrases player settings ----
+
+    /** Default true: play Persian first, then Dutch. */
+    fun savedPersianFirst(context: Context) = prefs(context).getBoolean(SAVED_PERSIAN_FIRST, true)
+    fun setSavedPersianFirst(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean(SAVED_PERSIAN_FIRST, value).apply()
+
+    /** Silence duration after Persian speech as a multiplier of its spoken duration. */
+    fun savedAfterFaMultiplier(context: Context) = prefs(context).getFloat(SAVED_AFTER_FA_MULT, 1f).coerceAtLeast(0f)
+    fun setSavedAfterFaMultiplier(context: Context, value: Float) =
+        prefs(context).edit().putFloat(SAVED_AFTER_FA_MULT, value.coerceAtLeast(0f)).apply()
+
+    /** Silence duration after Dutch speech as a multiplier of its spoken duration. */
+    fun savedAfterNlMultiplier(context: Context) = prefs(context).getFloat(SAVED_AFTER_NL_MULT, 1f).coerceAtLeast(0f)
+    fun setSavedAfterNlMultiplier(context: Context, value: Float) =
+        prefs(context).edit().putFloat(SAVED_AFTER_NL_MULT, value.coerceAtLeast(0f)).apply()
+
+    /** Whether Saved phrases playback loops continuously. */
+    fun savedLoop(context: Context) = prefs(context).getBoolean(SAVED_LOOP, true)
+    fun setSavedLoop(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean(SAVED_LOOP, value).apply()
 }

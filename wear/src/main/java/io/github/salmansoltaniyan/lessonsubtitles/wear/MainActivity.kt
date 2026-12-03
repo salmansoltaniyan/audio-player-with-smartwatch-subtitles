@@ -1,6 +1,8 @@
 package io.github.salmansoltaniyan.lessonsubtitles.wear
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -20,13 +22,21 @@ import org.json.JSONObject
 
 /**
  * Shows the text of the segment the phone is playing.
- * Buttons: previous / repeat / next segment. Tap the text: play / pause. Bezel: previous / next.
+ * Buttons: previous / repeat / next segment.
+ * Tap the text: save phrase (or play if idle). Long-press the text: play / pause. Bezel: previous / next.
  */
 class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListener {
 
     private lateinit var root: View
     private lateinit var subtitle: TextView
     private lateinit var status: TextView
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var saveBanner: String? = null
+    private val clearSaveBanner = Runnable {
+        saveBanner = null
+        refreshStatus()
+    }
 
     private var lastSeq = Long.MIN_VALUE
     private var playing = false
@@ -51,7 +61,13 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
         findViewById<View>(R.id.prevButton).setOnClickListener { command(it, "prev") }
         findViewById<View>(R.id.repeatButton).setOnClickListener { command(it, "repeat") }
         findViewById<View>(R.id.nextButton).setOnClickListener { command(it, "next") }
-        subtitle.setOnClickListener { command(it, "toggle") }
+        subtitle.setOnClickListener { view ->
+            if (hasText) saveCommand(view) else command(view, "toggle")
+        }
+        subtitle.setOnLongClickListener { view ->
+            command(view, "toggle")
+            true
+        }
 
         // Galaxy Watch touch bezel / rotating crown arrive as rotary scroll events.
         root.setOnGenericMotionListener { _, event -> onRotary(event) }
@@ -77,6 +93,7 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(clearSaveBanner)
         Wearable.getMessageClient(applicationContext).removeListener(this)
         Wearable.getChannelClient(applicationContext).unregisterChannelCallback(channelCallback)
         super.onDestroy()
@@ -85,21 +102,33 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
     // ---- Subtitles from the phone ----
 
     override fun onMessageReceived(event: MessageEvent) {
-        if (event.path != Protocol.PATH_SUBTITLE) return
-        val message = try {
-            JSONObject(String(event.data, Charsets.UTF_8))
-        } catch (e: Exception) {
-            Log.w(TAG, "Bad message", e)
-            return
-        }
-        val seq = message.optLong("seq")
-        if (seq < lastSeq) return // an older message that arrived late
-        lastSeq = seq
+        when (event.path) {
+            Protocol.PATH_SUBTITLE -> {
+                val message = try {
+                    JSONObject(String(event.data, Charsets.UTF_8))
+                } catch (e: Exception) {
+                    Log.w(TAG, "Bad message", e)
+                    return
+                }
+                val seq = message.optLong("seq")
+                if (seq < lastSeq) return // an older message that arrived late
+                lastSeq = seq
 
-        val text = message.optString("text", "")
-        val lang = message.optString("lang", "dutch")
-        val isPlaying = message.optBoolean("playing", false)
-        runOnUiThread { show(text, lang, isPlaying) }
+                val text = message.optString("text", "")
+                val lang = message.optString("lang", "dutch")
+                val isPlaying = message.optBoolean("playing", false)
+                runOnUiThread { show(text, lang, isPlaying) }
+            }
+
+            Protocol.PATH_SAVE_FEEDBACK -> {
+                val statusKey = try {
+                    JSONObject(String(event.data, Charsets.UTF_8)).optString("status", "")
+                } catch (_: Exception) {
+                    ""
+                }
+                runOnUiThread { showSaveFeedback(statusKey) }
+            }
+        }
     }
 
     private fun show(text: String, lang: String, isPlaying: Boolean) {
@@ -116,10 +145,43 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
     private fun refreshStatus() {
         status.text = when {
             updating -> status.text // set by the update code
+            saveBanner != null -> saveBanner
             playing -> ""
             !hasText -> getString(R.string.waiting)
             else -> getString(R.string.paused)
         }
+    }
+
+    private fun saveCommand(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        showTemporaryBanner(getString(R.string.saving), SAVE_TIMEOUT_MS)
+        PhoneLink.command(this, "save")
+    }
+
+    private fun showSaveFeedback(statusKey: String) {
+        val textRes = when (statusKey) {
+            "saved" -> {
+                subtitle.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                R.string.saved_ok
+            }
+            "already_saved" -> R.string.already_saved
+            "no_pair" -> {
+                subtitle.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                R.string.nothing_to_save
+            }
+            else -> {
+                subtitle.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                R.string.save_failed
+            }
+        }
+        showTemporaryBanner(getString(textRes), SAVE_BANNER_MS)
+    }
+
+    private fun showTemporaryBanner(message: String, durationMs: Long) {
+        handler.removeCallbacks(clearSaveBanner)
+        saveBanner = message
+        refreshStatus()
+        handler.postDelayed(clearSaveBanner, durationMs)
     }
 
     /** Keep the screen on while the lesson plays or an update is being received. */
@@ -187,5 +249,7 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
     private companion object {
         const val TAG = "WearSubtitles"
         const val ROTARY_DEBOUNCE_MS = 400L
+        const val SAVE_TIMEOUT_MS = 2500L
+        const val SAVE_BANNER_MS = 2000L
     }
 }

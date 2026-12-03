@@ -11,6 +11,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import org.json.JSONObject
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -18,11 +19,14 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.session.MediaSession
@@ -44,6 +48,7 @@ import kotlinx.coroutines.withContext
 class PlaybackService : MediaSessionService() {
 
     private lateinit var player: ExoPlayer
+    private lateinit var mediaSourceFactory: DefaultMediaSourceFactory
     private var session: MediaSession? = null
     private lateinit var watch: WatchSender
     private val scope = MainScope()
@@ -55,6 +60,19 @@ class PlaybackService : MediaSessionService() {
     private var lastAutoOpenMs = 0L
     private var lastSaveMs = 0L
     private var holdText = true
+
+    private data class SavedStep(
+        val phraseIndex: Int,
+        val phrase: SavedPhrase,
+        val isPause: Boolean,
+        val isPersian: Boolean,
+    )
+
+    private var savedMode = false
+    private var settingSavedSources = false
+    private var savedSteps: List<SavedStep> = emptyList()
+    private var sentSavedKey: String? = null
+    private var sentSavedPlaying = false
 
     /** Opens the watch app again when it was covered while playing (see Prefs.keepWatchOpen). */
     private val reopenWatchApp = Runnable {
@@ -119,8 +137,9 @@ class PlaybackService : MediaSessionService() {
         // Index seeking makes "previous/next segment" land on the exact time, also in VBR MP3s.
         val extractors = DefaultExtractorsFactory()
             .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+        mediaSourceFactory = DefaultMediaSourceFactory(this, extractors)
 
-        player = ExoPlayer.Builder(this, DefaultMediaSourceFactory(this, extractors))
+        player = ExoPlayer.Builder(this, mediaSourceFactory)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -156,6 +175,8 @@ class PlaybackService : MediaSessionService() {
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                    if (settingSavedSources) return
+                    if (savedMode) exitSavedMode()
                     previousPath = player.currentMediaItem?.mediaId
                     timelines.clear() // a new queue: JSON files may have changed
                     loadTimeline()
@@ -163,6 +184,10 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (savedMode) {
+                    update()
+                    return
+                }
                 // The previous lesson was played to its end: next time it starts from the beginning.
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                     reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
@@ -202,6 +227,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun applyEndMode() {
+        if (savedMode) {
+            player.repeatMode = if (Prefs.savedLoop(this)) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+            player.pauseAtEndOfMediaItems = false
+            return
+        }
         when (Prefs.endMode(this)) {
             EndMode.OFF -> {
                 player.repeatMode = Player.REPEAT_MODE_OFF
@@ -224,6 +254,10 @@ class PlaybackService : MediaSessionService() {
 
     /** Publishes the current lesson and loads its JSON timeline. */
     private fun loadTimeline() {
+        if (savedMode) {
+            update()
+            return
+        }
         val path = player.currentMediaItem?.mediaId
         val file = LessonStore.queue.value?.items?.firstOrNull { it.relPath == path }
         LessonStore.currentFile.value = file
@@ -269,6 +303,10 @@ class PlaybackService : MediaSessionService() {
 
     /** Finds the current segment and tells the screen and the watch when something changed. */
     private fun update() {
+        if (savedMode) {
+            updateSaved()
+            return
+        }
         val lesson = LessonStore.lesson.value
         val positionMs = player.currentPosition
         LessonStore.positionMs.value = positionMs
@@ -291,6 +329,7 @@ class PlaybackService : MediaSessionService() {
 
     /** Remembers the queue, lesson and position so the app can continue there next time. */
     private fun savePosition() {
+        if (savedMode) return
         lastSaveMs = SystemClock.elapsedRealtime()
         val queue = LessonStore.queue.value ?: return
         val path = player.currentMediaItem?.mediaId ?: return
@@ -303,6 +342,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun sendCurrent() {
+        if (savedMode) {
+            val step = savedSteps.getOrNull(player.currentMediaItemIndex)
+            watch.send(savedWatchSegment(step), player.isPlaying)
+            return
+        }
         val lesson = LessonStore.lesson.value
         watch.send(lesson?.segments?.getOrNull(LessonStore.currentIndex.value), player.isPlaying)
     }
@@ -311,6 +355,10 @@ class PlaybackService : MediaSessionService() {
 
     /** Buttons on the watch. Moving to a segment also starts playback. */
     fun handleCommand(command: String) {
+        if (command == "save") {
+            saveCurrentPhrase()
+            return
+        }
         if (player.mediaItemCount == 0) return
         if (command == "toggle") {
             if (player.isPlaying) {
@@ -321,6 +369,14 @@ class PlaybackService : MediaSessionService() {
             }
             return
         }
+        if (savedMode) {
+            when (command) {
+                "repeat" -> stepSavedPhrase(0)
+                "prev" -> stepSavedPhrase(-1)
+                "next" -> stepSavedPhrase(+1)
+            }
+            return
+        }
         val lesson = LessonStore.lesson.value ?: return
         val index = lesson.indexAt(player.currentPosition / 1000.0)
         when (command) {
@@ -328,6 +384,213 @@ class PlaybackService : MediaSessionService() {
             "prev" -> playSegment(lesson, (index - 1).coerceAtLeast(0))
             "next" -> if (index + 1 < lesson.segments.size) playSegment(lesson, index + 1)
         }
+    }
+
+    /** Extracts the active Dutch/Persian pair and saves it, notifying the watch and optional callback. */
+    fun saveCurrentPhrase(onDone: ((SaveOutcome) -> Unit)? = null) {
+        if (savedMode) {
+            scope.launch {
+                WatchLink.sendSaveFeedback(this@PlaybackService, "already_saved")
+                onDone?.invoke(SaveOutcome.ALREADY_SAVED)
+            }
+            return
+        }
+        val lesson = LessonStore.lesson.value
+        val file = LessonStore.currentFile.value
+        if (lesson == null || file == null) {
+            scope.launch {
+                WatchLink.sendSaveFeedback(this@PlaybackService, "no_pair")
+                onDone?.invoke(SaveOutcome.NO_PAIR)
+            }
+            return
+        }
+        val spoken = lesson.indexAt(player.currentPosition / 1000.0)
+        val shown = lesson.shownIndex(spoken, holdText)
+        val anchor = if (shown >= 0) shown else spoken
+        val candidate = SavedPhrases.extractPair(lesson, file, anchor)
+        if (candidate == null) {
+            scope.launch {
+                WatchLink.sendSaveFeedback(this@PlaybackService, "no_pair")
+                onDone?.invoke(SaveOutcome.NO_PAIR)
+            }
+            return
+        }
+        scope.launch {
+            val outcome = try {
+                SavedPhrases.add(this@PlaybackService, Prefs.lessonsFolder(this@PlaybackService), candidate)
+            } catch (_: Exception) {
+                WatchLink.sendSaveFeedback(this@PlaybackService, "error")
+                onDone?.invoke(SaveOutcome.NO_PAIR)
+                return@launch
+            }
+            val status = when (outcome) {
+                SaveOutcome.SAVED -> "saved"
+                SaveOutcome.ALREADY_SAVED -> "already_saved"
+                SaveOutcome.NO_PAIR -> "no_pair"
+            }
+            WatchLink.sendSaveFeedback(this@PlaybackService, status)
+            onDone?.invoke(outcome)
+        }
+    }
+
+    /** Plays [phrases] as clipped lesson slices interspersed with proportional silence gaps. */
+    fun playSaved(phrases: List<SavedPhrase>, startPhraseId: String? = null, autoPlay: Boolean = true): Boolean {
+        val uriByPath = HashMap<String, Uri>()
+        Prefs.lastQueue(this)?.items?.forEach { uriByPath[it.relPath] = it.audioUri }
+        LessonStore.queue.value?.items?.forEach { uriByPath[it.relPath] = it.audioUri }
+        LessonStore.library.value.forEach { uriByPath[it.relPath] = it.audioUri }
+
+        val persianFirst = Prefs.savedPersianFirst(this)
+        val faMult = Prefs.savedAfterFaMultiplier(this)
+        val nlMult = Prefs.savedAfterNlMultiplier(this)
+
+        val sources = mutableListOf<MediaSource>()
+        val steps = mutableListOf<SavedStep>()
+
+        fun appendPart(phraseIdx: Int, phrase: SavedPhrase, uri: Uri, slice: AudioSlice?, isPersian: Boolean, mult: Float) {
+            if (slice == null || slice.durationMs <= 0L) return
+            val item = MediaItem.Builder()
+                .setMediaId("saved:${phrase.id}:${if (isPersian) "fa" else "nl"}")
+                .setUri(uri)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(slice.startMs)
+                        .setEndPositionMs(slice.endMs)
+                        .build()
+                )
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(phrase.primaryText)
+                        .setArtist(phrase.lessonTitle)
+                        .build()
+                )
+                .build()
+            sources += mediaSourceFactory.createMediaSource(item)
+            steps += SavedStep(phraseIdx, phrase, isPause = false, isPersian = isPersian)
+
+            if (mult > 0f) {
+                val pauseMs = (slice.durationMs * mult).toLong()
+                if (pauseMs >= 100L) {
+                    sources += SilenceMediaSource(pauseMs * 1000L)
+                    steps += SavedStep(phraseIdx, phrase, isPause = true, isPersian = isPersian)
+                }
+            }
+        }
+
+        for ((idx, phrase) in phrases.withIndex()) {
+            val uri = uriByPath[phrase.lessonRelPath] ?: continue
+            if (persianFirst) {
+                appendPart(idx, phrase, uri, phrase.persianSlice, isPersian = true, mult = faMult)
+                appendPart(idx, phrase, uri, phrase.dutchSlice, isPersian = false, mult = nlMult)
+            } else {
+                appendPart(idx, phrase, uri, phrase.dutchSlice, isPersian = false, mult = nlMult)
+                appendPart(idx, phrase, uri, phrase.persianSlice, isPersian = true, mult = faMult)
+            }
+        }
+
+        if (sources.isEmpty()) return false
+
+        savedMode = true
+        savedSteps = steps
+        sentSavedKey = null
+        LessonStore.savedMode.value = true
+        applyEndMode()
+
+        val startStep = startPhraseId?.let { id -> steps.indexOfFirst { it.phrase.id == id } }?.coerceAtLeast(0) ?: 0
+        settingSavedSources = true
+        try {
+            player.setMediaSources(sources, startStep, 0L)
+        } finally {
+            settingSavedSources = false
+        }
+        player.prepare()
+        if (autoPlay) player.play()
+        updateSaved()
+        return true
+    }
+
+    /** Moves [delta] phrases (0 = restart current phrase) while in Saved mode. */
+    fun stepSavedPhrase(delta: Int) {
+        if (!savedMode || savedSteps.isEmpty()) return
+        val curPhraseIdx = savedSteps.getOrNull(player.currentMediaItemIndex)?.phraseIndex ?: 0
+        val phraseIndices = savedSteps.map { it.phraseIndex }.distinct()
+        val pos = phraseIndices.indexOf(curPhraseIdx).coerceAtLeast(0)
+        var targetPos = pos + delta
+        if (targetPos < 0) {
+            targetPos = if (player.repeatMode == Player.REPEAT_MODE_ALL) phraseIndices.lastIndex else 0
+        } else if (targetPos > phraseIndices.lastIndex) {
+            targetPos = if (player.repeatMode == Player.REPEAT_MODE_ALL) 0 else phraseIndices.lastIndex
+        }
+        val targetPhraseIdx = phraseIndices[targetPos]
+        val stepIdx = savedSteps.indexOfFirst { it.phraseIndex == targetPhraseIdx }.coerceAtLeast(0)
+        player.seekTo(stepIdx, 0L)
+        player.play()
+        updateSaved()
+    }
+
+    fun refreshSavedIfActive() {
+        if (!savedMode) return
+        val currentId = savedSteps.getOrNull(player.currentMediaItemIndex)?.phrase?.id
+        val wasPlaying = player.isPlaying
+        playSaved(LessonStore.savedPhrases.value, currentId, autoPlay = wasPlaying)
+    }
+
+    fun syncSavedAfterRemoval(updated: List<SavedPhrase>) {
+        if (!savedMode) return
+        if (updated.isEmpty()) {
+            player.pause()
+            player.clearMediaItems()
+            exitSavedMode()
+            return
+        }
+        val currentId = savedSteps.getOrNull(player.currentMediaItemIndex)?.phrase?.id
+        val wasPlaying = player.isPlaying
+        if (!playSaved(updated, currentId, autoPlay = wasPlaying)) {
+            player.pause()
+            player.clearMediaItems()
+            exitSavedMode()
+        }
+    }
+
+    private fun exitSavedMode() {
+        savedMode = false
+        savedSteps = emptyList()
+        sentSavedKey = null
+        LessonStore.savedMode.value = false
+        LessonStore.savedPlayingId.value = null
+        LessonStore.savedStepLabel.value = ""
+        applyEndMode()
+    }
+
+    private fun updateSaved() {
+        val step = savedSteps.getOrNull(player.currentMediaItemIndex)
+        val playing = player.isPlaying
+        LessonStore.savedPlayingId.value = step?.phrase?.id
+        LessonStore.savedStepLabel.value = when {
+            step == null -> ""
+            step.isPersian && step.isPause -> getString(R.string.saved_step_fa_pause)
+            step.isPersian -> getString(R.string.saved_step_fa)
+            step.isPause -> getString(R.string.saved_step_nl_pause)
+            else -> getString(R.string.saved_step_nl)
+        }
+        val key = step?.let { "${it.phrase.id}:${it.isPersian}" }
+        if (key != sentSavedKey || playing != sentSavedPlaying) {
+            sentSavedKey = key
+            sentSavedPlaying = playing
+            watch.send(savedWatchSegment(step), playing)
+        }
+    }
+
+    private fun savedWatchSegment(step: SavedStep?): Segment? {
+        val s = step ?: return null
+        val text = if (s.isPersian) {
+            s.phrase.persianText.ifEmpty { s.phrase.dutchText }
+        } else {
+            s.phrase.dutchText.ifEmpty { s.phrase.persianText }
+        }
+        if (text.isEmpty()) return null
+        val lang = if (s.isPersian && s.phrase.persianText.isNotEmpty()) "persian" else "dutch"
+        return Segment(0.0, 0.0, 0.0, s.phrase.row, "", lang, text)
     }
 
     private fun playSegment(lesson: Lesson, index: Int) {

@@ -77,6 +77,8 @@ object NaturalOrder : Comparator<String> {
 object Library {
     /** Sub folder of the lessons folder where playlists are stored; not scanned for lessons. */
     const val PLAYLIST_DIR = "playlists"
+    /** Sub folder of the lessons folder where saved phrases are stored; not scanned for lessons. */
+    const val SAVED_DIR = "saved"
 
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac")
 
@@ -147,7 +149,11 @@ object Library {
 
         for (dir in entries.filter { it.isDir }) {
             if (dir.name.startsWith(".")) continue
-            if (relDir.isEmpty() && dir.name.equals(PLAYLIST_DIR, ignoreCase = true)) continue
+            if (relDir.isEmpty() && (
+                    dir.name.equals(PLAYLIST_DIR, ignoreCase = true) ||
+                        dir.name.equals(SAVED_DIR, ignoreCase = true)
+                    )
+            ) continue
             walk(context, treeUri, dir.id, relDir + dir.name + "/", out)
         }
     }

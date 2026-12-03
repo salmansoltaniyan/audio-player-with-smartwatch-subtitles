@@ -2,8 +2,13 @@
 <resources>
     <string name="app_name">Lesson Subtitles</string>
     <string name="complication_text">Lesson</string>
-    <string name="waiting">Tap here to play the last lesson</string>
+    <string name="waiting">Hold here to play the last lesson</string>
     <string name="paused">Paused</string>
+    <string name="saving">Saving…</string>
+    <string name="saved_ok">Saved ✓</string>
+    <string name="already_saved">Already saved</string>
+    <string name="nothing_to_save">Nothing to save</string>
+    <string name="save_failed">Save failed</string>
     <string name="previous">Previous segment</string>
     <string name="repeat">Repeat segment</string>
     <string name="next">Next segment</string>

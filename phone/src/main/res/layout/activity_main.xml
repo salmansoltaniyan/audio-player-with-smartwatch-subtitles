@@ -20,6 +20,8 @@
 
             <include layout="@layout/panel_playlists" />
 
+            <include layout="@layout/panel_saved" />
+
             <include layout="@layout/panel_library" />
         </FrameLayout>
 
@@ -56,6 +58,7 @@
             android:id="@+id/bottomNav"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            app:labelVisibilityMode="labeled"
             app:menu="@menu/bottom_nav" />
     </LinearLayout>
 </FrameLayout>

@@ -13,12 +13,19 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Receives the watch's button commands. Google Play services starts this service when a command
  * arrives, also when the phone app is not running, so the watch can start playback by itself.
  */
 class WatchCommandService : WearableListenerService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onMessageReceived(event: MessageEvent) {
         if (event.path != WatchProtocol.PATH_COMMAND) return
@@ -28,10 +35,17 @@ class WatchCommandService : WearableListenerService() {
             val player = PlaybackService.instance
             if (player != null && player.hasMedia) {
                 player.handleCommand(command)
+            } else if (command == "save") {
+                scope.launch { WatchLink.sendSaveFeedback(app, "no_pair") }
             } else {
                 startPlayback(app)
             }
         }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     private fun startPlayback(context: android.content.Context) {
