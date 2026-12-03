@@ -477,7 +477,8 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        for ((idx, phrase) in phrases.withIndex()) {
+        val ordered = SavedPhrases.ordered(phrases, Prefs.savedNewestFirst(this))
+        for ((idx, phrase) in ordered.withIndex()) {
             val uri = uriByPath[phrase.lessonRelPath] ?: continue
             if (persianFirst) {
                 appendPart(idx, phrase, uri, phrase.persianSlice, isPersian = true, mult = faMult)

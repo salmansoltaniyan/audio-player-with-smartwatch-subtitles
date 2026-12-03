@@ -31,6 +31,7 @@ object Prefs {
     private const val SAVED_AFTER_FA_MULT = "saved_after_fa_mult"
     private const val SAVED_AFTER_NL_MULT = "saved_after_nl_mult"
     private const val SAVED_LOOP = "saved_loop"
+    private const val SAVED_NEWEST_FIRST = "saved_newest_first"
 
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -180,4 +181,9 @@ object Prefs {
     fun savedLoop(context: Context) = prefs(context).getBoolean(SAVED_LOOP, true)
     fun setSavedLoop(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean(SAVED_LOOP, value).apply()
+
+    /** Default true: list and play from the newest saved phrase back to the oldest. */
+    fun savedNewestFirst(context: Context) = prefs(context).getBoolean(SAVED_NEWEST_FIRST, true)
+    fun setSavedNewestFirst(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean(SAVED_NEWEST_FIRST, value).apply()
 }

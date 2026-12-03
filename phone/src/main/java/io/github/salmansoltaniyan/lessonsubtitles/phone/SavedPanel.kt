@@ -11,6 +11,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.TextView
+import androidx.appcompat.widget.PopupMenu
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -21,13 +22,15 @@ import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
 /**
- * Saved tab: lists Dutch/Persian phrases bookmarked from lessons, supports single/multi delete,
- * configurable FA->NL / NL->FA order, per-language silence multipliers, and sliced playback.
+ * Saved tab: lists Dutch/Persian phrases bookmarked from lessons, supports newest/oldest order,
+ * single/multi/date-based/all delete, configurable FA->NL / NL->FA order, per-language silence
+ * multipliers, and sliced playback.
  */
 class SavedPanel(private val activity: MainActivity, root: View) {
 
-    private val selectButton: Button = root.findViewById(R.id.savedSelectButton)
+    private val sortDirectionButton: ImageButton = root.findViewById(R.id.savedOrderDirectionButton)
     private val playAllButton: Button = root.findViewById(R.id.savedPlayAllButton)
+    private val moreButton: ImageButton = root.findViewById(R.id.savedMoreButton)
     private val selectionBar: View = root.findViewById(R.id.savedSelectionBar)
     private val selectionCount: TextView = root.findViewById(R.id.savedSelectionCount)
     private val orderSwitch: MaterialSwitch = root.findViewById(R.id.savedOrderSwitch)
@@ -42,6 +45,7 @@ class SavedPanel(private val activity: MainActivity, root: View) {
     private val playPauseButton: Button = root.findViewById(R.id.savedPlayPauseButton)
 
     private val selected = mutableSetOf<String>()
+    private var newestFirst = Prefs.savedNewestFirst(activity)
     private val adapter = SavedPhrasesAdapter(
         onClick = ::onItemClick,
         onLongClick = ::onItemLongClick,
@@ -71,14 +75,15 @@ class SavedPanel(private val activity: MainActivity, root: View) {
         wireMultiplierInput(afterFaInput, isPersian = true)
         wireMultiplierInput(afterNlInput, isPersian = false)
 
-        selectButton.setOnClickListener {
-            if (adapter.selecting) {
-                endSelection()
-            } else if (LessonStore.savedPhrases.value.isNotEmpty()) {
-                adapter.selecting = true
-                updateSelectionUi()
-            }
+        sortDirectionButton.setOnClickListener {
+            newestFirst = !newestFirst
+            Prefs.setSavedNewestFirst(activity, newestFirst)
+            activity.toast(activity.getString(if (newestFirst) R.string.saved_sort_newest_first else R.string.saved_sort_oldest_first))
+            refreshView()
+            PlaybackService.instance?.refreshSavedIfActive()
         }
+        moreButton.setOnClickListener { showMoreMenu() }
+
         root.findViewById<Button>(R.id.savedSelectAllButton).setOnClickListener {
             val allIds = LessonStore.savedPhrases.value.map { it.id }
             if (selected.size == allIds.size) selected.clear() else selected.addAll(allIds)
@@ -103,8 +108,6 @@ class SavedPanel(private val activity: MainActivity, root: View) {
             }.collect { (phrases, mode, playingId, stepLabel) ->
                 selected.retainAll(phrases.map { it.id }.toSet())
                 if (phrases.isEmpty() && adapter.selecting) endSelection()
-                adapter.playingId = if (mode) playingId else null
-                adapter.submit(phrases)
                 renderState(phrases, mode, playingId, stepLabel)
             }
         }
@@ -125,25 +128,45 @@ class SavedPanel(private val activity: MainActivity, root: View) {
         playAllButton.setText(if (activePlaying) R.string.pause else R.string.play)
     }
 
+    private fun refreshView() {
+        renderState(
+            LessonStore.savedPhrases.value,
+            LessonStore.savedMode.value,
+            LessonStore.savedPlayingId.value,
+            LessonStore.savedStepLabel.value,
+        )
+    }
+
     private fun renderState(
         phrases: List<SavedPhrase>,
         mode: Boolean,
         playingId: String?,
         stepLabel: String,
     ) {
-        val hasItems = phrases.isNotEmpty()
-        selectButton.isEnabled = hasItems
+        val ordered = SavedPhrases.ordered(phrases, newestFirst)
+        adapter.playingId = if (mode) playingId else null
+        adapter.submit(ordered)
+
+        val hasItems = ordered.isNotEmpty()
+        sortDirectionButton.isEnabled = hasItems
+        sortDirectionButton.alpha = if (hasItems) 1f else 0.4f
         playAllButton.isEnabled = hasItems
+        moreButton.isEnabled = hasItems
+        moreButton.alpha = if (hasItems) 1f else 0.4f
         playerBar.visibility = if (hasItems) View.VISIBLE else View.GONE
+
+        val sortLabel = activity.getString(
+            if (newestFirst) R.string.saved_sort_newest_first else R.string.saved_sort_oldest_first
+        )
         hint.text = if (!hasItems) {
             activity.getString(R.string.saved_hint_empty)
         } else {
-            activity.resources.getQuantityString(R.plurals.saved_hint_count, phrases.size, phrases.size)
+            activity.resources.getQuantityString(R.plurals.saved_hint_count, ordered.size, ordered.size, sortLabel)
         }
 
-        val currentPhrase = if (mode) phrases.firstOrNull { it.id == playingId } else null
+        val currentPhrase = if (mode) ordered.firstOrNull { it.id == playingId } else null
         nowTitle.text = currentPhrase?.primaryText
-            ?: phrases.firstOrNull()?.primaryText
+            ?: ordered.firstOrNull()?.primaryText
             ?: ""
         nowSub.text = when {
             currentPhrase != null -> listOf(currentPhrase.persianText, stepLabel)
@@ -154,6 +177,40 @@ class SavedPanel(private val activity: MainActivity, root: View) {
         }
         updateSelectionUi()
         refreshPlayState(activity.isPlayerPlaying())
+    }
+
+    private fun showMoreMenu() {
+        val phrases = LessonStore.savedPhrases.value
+        if (phrases.isEmpty()) return
+        PopupMenu(activity, moreButton).apply {
+            menu.add(0, MENU_SELECT, 0, R.string.saved_menu_select)
+            menu.add(0, MENU_KEEP_TODAY, 1, R.string.saved_menu_keep_today)
+            menu.add(0, MENU_KEEP_TWO_DAYS, 2, R.string.saved_menu_keep_two_days)
+            menu.add(0, MENU_DELETE_ALL, 3, R.string.saved_menu_delete_all)
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    MENU_SELECT -> {
+                        adapter.selecting = true
+                        updateSelectionUi()
+                        true
+                    }
+                    MENU_KEEP_TODAY -> {
+                        confirmKeepSince(SavedPhrases.startOfTodayMs(), R.string.saved_keep_today_confirm)
+                        true
+                    }
+                    MENU_KEEP_TWO_DAYS -> {
+                        confirmKeepSince(SavedPhrases.startOfYesterdayMs(), R.string.saved_keep_two_days_confirm)
+                        true
+                    }
+                    MENU_DELETE_ALL -> {
+                        confirmDeleteAll(phrases.size)
+                        true
+                    }
+                    else -> false
+                }
+            }
+            show()
+        }
     }
 
     private fun wireMultiplierInput(edit: EditText, isPersian: Boolean) {
@@ -292,11 +349,53 @@ class SavedPanel(private val activity: MainActivity, root: View) {
             .show()
     }
 
+    private fun confirmKeepSince(cutoffMs: Long, messageRes: Int) {
+        val phrases = LessonStore.savedPhrases.value
+        val toKeep = phrases.count { it.savedAtMs >= cutoffMs }
+        val toDelete = phrases.size - toKeep
+        if (toDelete <= 0) {
+            activity.toast(activity.getString(R.string.saved_nothing_older))
+            return
+        }
+        MaterialAlertDialogBuilder(activity)
+            .setMessage(activity.getString(messageRes, toDelete, toKeep))
+            .setPositiveButton(R.string.delete) { _, _ ->
+                activity.lifecycleScope.launch {
+                    val updated = SavedPhrases.keepSince(activity, activity.lessonsFolder, cutoffMs)
+                    endSelection()
+                    PlaybackService.instance?.syncSavedAfterRemoval(updated)
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmDeleteAll(count: Int) {
+        MaterialAlertDialogBuilder(activity)
+            .setMessage(activity.getString(R.string.saved_delete_all_confirm, count))
+            .setPositiveButton(R.string.delete) { _, _ ->
+                activity.lifecycleScope.launch {
+                    val updated = SavedPhrases.clearAll(activity, activity.lessonsFolder)
+                    endSelection()
+                    PlaybackService.instance?.syncSavedAfterRemoval(updated)
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     private fun deleteIds(ids: Set<String>) {
         activity.lifecycleScope.launch {
             val updated = SavedPhrases.removeByIds(activity, activity.lessonsFolder, ids)
             PlaybackService.instance?.syncSavedAfterRemoval(updated)
         }
+    }
+
+    private companion object {
+        const val MENU_SELECT = 1
+        const val MENU_KEEP_TODAY = 2
+        const val MENU_KEEP_TWO_DAYS = 3
+        const val MENU_DELETE_ALL = 4
     }
 }
 

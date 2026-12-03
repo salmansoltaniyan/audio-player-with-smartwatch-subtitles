@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Calendar
 import java.util.UUID
 
 /** A time range inside a lesson MP3, in milliseconds. */
@@ -157,9 +158,42 @@ object SavedPhrases {
         SaveOutcome.SAVED
     }
 
+    fun ordered(phrases: List<SavedPhrase>, newestFirst: Boolean): List<SavedPhrase> =
+        if (newestFirst) phrases.reversed() else phrases
+
+    fun startOfTodayMs(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    fun startOfYesterdayMs(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        add(Calendar.DAY_OF_YEAR, -1)
+    }.timeInMillis
+
     suspend fun removeByIds(context: Context, treeUri: Uri?, ids: Set<String>): List<SavedPhrase> = mutex.withLock {
         val current = ensureLoadedLocked(context, treeUri)
         val updated = current.filterNot { it.id in ids }
+        withContext(Dispatchers.IO) { writeInternal(context, treeUri, updated) }
+        LessonStore.savedPhrases.value = updated
+        updated
+    }
+
+    suspend fun keepSince(context: Context, treeUri: Uri?, minSavedAtMs: Long): List<SavedPhrase> = mutex.withLock {
+        val current = ensureLoadedLocked(context, treeUri)
+        val updated = current.filter { it.savedAtMs >= minSavedAtMs }
+        withContext(Dispatchers.IO) { writeInternal(context, treeUri, updated) }
+        LessonStore.savedPhrases.value = updated
+        updated
+    }
+
+    suspend fun clearAll(context: Context, treeUri: Uri?): List<SavedPhrase> = mutex.withLock {
+        val updated = emptyList<SavedPhrase>()
         withContext(Dispatchers.IO) { writeInternal(context, treeUri, updated) }
         LessonStore.savedPhrases.value = updated
         updated

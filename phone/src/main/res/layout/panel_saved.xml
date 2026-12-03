@@ -23,19 +23,27 @@
             android:text="@string/tab_saved"
             android:textAppearance="?attr/textAppearanceTitleLarge" />
 
-        <Button
-            android:id="@+id/savedSelectButton"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:text="@string/select" />
+        <ImageButton
+            android:id="@+id/savedOrderDirectionButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/saved_toggle_sort"
+            android:src="@drawable/ic_sort_order" />
 
         <Button
             android:id="@+id/savedPlayAllButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/play" />
+
+        <ImageButton
+            android:id="@+id/savedMoreButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/saved_more_options"
+            android:src="@drawable/ic_more_vert" />
     </LinearLayout>
 
     <!-- Multi-select action bar -->
