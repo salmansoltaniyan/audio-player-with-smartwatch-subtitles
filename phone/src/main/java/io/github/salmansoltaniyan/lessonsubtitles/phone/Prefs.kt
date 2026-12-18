@@ -32,6 +32,8 @@ object Prefs {
     private const val SAVED_AFTER_NL_MULT = "saved_after_nl_mult"
     private const val SAVED_LOOP = "saved_loop"
     private const val SAVED_NEWEST_FIRST = "saved_newest_first"
+    private const val SAVED_ALL_FOLDERS = "saved_all_folders"
+    private const val SAVED_ONLY_TODAY = "saved_only_today"
 
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -186,4 +188,14 @@ object Prefs {
     fun savedNewestFirst(context: Context) = prefs(context).getBoolean(SAVED_NEWEST_FIRST, true)
     fun setSavedNewestFirst(context: Context, value: Boolean) =
         prefs(context).edit().putBoolean(SAVED_NEWEST_FIRST, value).apply()
+
+    /** Default false: the Saved tab shows only the phrases of the current lessons folder. */
+    fun savedAllFolders(context: Context) = prefs(context).getBoolean(SAVED_ALL_FOLDERS, false)
+    fun setSavedAllFolders(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean(SAVED_ALL_FOLDERS, value).apply()
+
+    /** Default false: the Saved tab shows (and plays) only the phrases saved today. Deletes nothing. */
+    fun savedOnlyToday(context: Context) = prefs(context).getBoolean(SAVED_ONLY_TODAY, false)
+    fun setSavedOnlyToday(context: Context, value: Boolean) =
+        prefs(context).edit().putBoolean(SAVED_ONLY_TODAY, value).apply()
 }

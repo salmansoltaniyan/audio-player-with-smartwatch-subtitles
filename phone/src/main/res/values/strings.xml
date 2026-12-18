@@ -100,6 +100,14 @@
     <string name="saved_menu_keep_today">Keep only today</string>
     <string name="saved_menu_keep_two_days">Keep last 2 days</string>
     <string name="saved_menu_delete_all">Delete all</string>
+    <string name="saved_menu_all_folders">Show all folders</string>
+    <string name="saved_scope_all">All folders</string>
+    <string name="saved_scope_current">This folder only</string>
+    <string name="saved_hint_empty_all">No saved phrases in any lessons folder yet.</string>
+    <string name="saved_menu_only_today">Show only today</string>
+    <string name="saved_scope_today">Today</string>
+    <string name="saved_scope_any_day">All days</string>
+    <string name="saved_hint_empty_today">Nothing saved today. Turn off ⋮ → Show only today to see older phrases.</string>
     <string name="saved_sort_newest_first">Newest first</string>
     <string name="saved_sort_oldest_first">Oldest first</string>
     <string name="saved_keep_today_confirm">Delete %1$d older phrase(s) and keep %2$d from today?</string>
@@ -123,6 +131,9 @@
     <string name="saved_step_nl">Dutch</string>
     <string name="saved_step_nl_pause">Pause after Dutch</string>
     <string name="saved_step_ready">Tap Play to listen</string>
+    <string name="saved_step_tts">(TTS)</string>
+    <string name="saved_preparing_voice">Preparing speech…</string>
+    <string name="saved_no_tts_voice">No text-to-speech voice for %1$s on this phone. Install one (e.g. a TTS engine with a Persian voice) and choose it in Android\'s text-to-speech settings.</string>
 
     <!-- Updates -->
     <string name="version">v%1$s</string>

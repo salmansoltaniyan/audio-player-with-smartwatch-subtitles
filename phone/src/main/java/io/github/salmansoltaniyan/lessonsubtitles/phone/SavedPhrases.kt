@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,51 +23,120 @@ data class AudioSlice(
     val durationMs: Long get() = (endMs - startMs).coerceAtLeast(0L)
 }
 
-/** A Dutch/Persian phrase pair saved from a lesson for review playback. */
+/**
+ * A phrase saved from a lesson for review playback: the studied-language side ("foreign", e.g.
+ * Dutch) and the Persian side ("native"). Either side may have no audio.
+ */
 data class SavedPhrase(
     val id: String,
     val lessonRelPath: String,
     val lessonTitle: String,
     val row: Int,
-    val dutchText: String,
-    val persianText: String,
-    val dutchSlice: AudioSlice?,
-    val persianSlice: AudioSlice?,
+    val foreignText: String,
+    val foreignLang: String,
+    val foreignSlice: AudioSlice?,
+    val nativeText: String,
+    val nativeLang: String,
+    val nativeSlice: AudioSlice?,
     val savedAtMs: Long,
+    /** Where the phrase is stored: a lessons folder (tree URI) or [SavedPhrases.LOCAL]. Not written. */
+    val source: String = "",
+    /** Name of the lessons folder of [source], shown when phrases of all folders are listed. Not written. */
+    val sourceName: String = "",
+    /** The lesson audio, resolved on load for phrases of another lessons folder. Not written. */
+    val audioUri: Uri? = null,
 ) {
-    val primaryText: String get() = dutchText.ifEmpty { persianText }
+    val primaryText: String get() = foreignText.ifEmpty { nativeText }
 
     fun samePhraseAs(other: SavedPhrase): Boolean =
         lessonRelPath == other.lessonRelPath &&
-            row == other.row &&
-            dutchText == other.dutchText &&
-            persianText == other.persianText
+            foreignText == other.foreignText &&
+            nativeText == other.nativeText
 }
 
 enum class SaveOutcome { SAVED, ALREADY_SAVED, NO_PAIR }
 
 /**
- * Extracts paired Dutch + Persian segments from a [Lesson] and persists them in
- * `<lessons folder>/saved/saved_phrases.json` (with an app-private fallback if no folder is set).
+ * Builds [SavedPhrase]s from a [Lesson] and persists them in `<lessons folder>/saved/saved_phrases.json`
+ * (with an app-private fallback if no folder is set). Every lessons folder has its own file; the
+ * Saved tab shows the current folder's phrases or, with [Prefs.savedAllFolders], those of every
+ * folder the app has access to.
  */
 object SavedPhrases {
 
+    const val LOCAL = "local"
+
+    private const val TAG = "SavedPhrases"
     private const val FILE_NAME = "saved_phrases.json"
     private const val TAIL_PAD_SEC = 0.08
     private val mutex = Mutex()
-    private var loadedForUri: String? = null
+
+    /** Loaded phrases per source; the current folder's first. */
+    private val bySource = LinkedHashMap<String, List<SavedPhrase>>()
+    private var currentKey: String? = null
+    private var showingAll = false
+    private var onlyToday = false
+
+    // ---- Building a phrase from the lesson ----
 
     /**
-     * Finds the Dutch + Persian pair for the segment at [anchorIndex] inside its `row`.
+     * The phrase to save for the segment at [anchorIndex]: with a translation (timeline version 2)
+     * only that segment and its translation; for old timelines the Dutch + Persian pair of its row.
+     */
+    fun extract(lesson: Lesson, file: LessonFile, anchorIndex: Int): SavedPhrase? {
+        val anchor = lesson.segments.getOrNull(anchorIndex) ?: return null
+        val translation = anchor.translation ?: return extractPairLegacy(lesson, file, anchor)
+        val partner = findTranslationAudio(lesson, anchor, translation)
+
+        val anchorText = anchor.text.trim()
+        val anchorIsNative = anchor.isPersian && translation.lang != Languages.PERSIAN
+        val anchorSlice = anchor.toSlice()
+        val partnerSlice = partner?.toSlice()
+        return SavedPhrase(
+            id = UUID.randomUUID().toString(),
+            lessonRelPath = file.relPath,
+            lessonTitle = file.title,
+            row = anchor.row,
+            foreignText = if (anchorIsNative) translation.text else anchorText,
+            foreignLang = if (anchorIsNative) translation.lang else anchor.lang,
+            foreignSlice = if (anchorIsNative) partnerSlice else anchorSlice,
+            nativeText = if (anchorIsNative) anchorText else translation.text,
+            nativeLang = if (anchorIsNative) anchor.lang else translation.lang,
+            nativeSlice = if (anchorIsNative) anchorSlice else partnerSlice,
+            savedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    /**
+     * The spoken segment of [translation]: in the translation's language, with the translation as
+     * its text (or [anchor]'s text as its translation). The one nearest [anchor], preferring its row.
+     */
+    private fun findTranslationAudio(lesson: Lesson, anchor: Segment, translation: Translation): Segment? {
+        val wanted = normalize(translation.text)
+        val anchorText = normalize(anchor.text)
+        val matches = lesson.segments.filter { seg ->
+            seg !== anchor && seg.lang == translation.lang && (
+                normalize(seg.text) == wanted ||
+                    seg.translation?.let { normalize(it.text) == anchorText } == true
+                )
+        }
+        if (matches.isEmpty()) return null
+        val sameRow = matches.filter { it.row == anchor.row }
+        return (sameRow.ifEmpty { matches }).minByOrNull { kotlin.math.abs(it.start - anchor.start) }
+    }
+
+    private val TRAILING_PUNCTUATION = Regex("[\\s.,;:!?؟،…\"'«»]+$")
+    private val SPACES = Regex("\\s+")
+
+    private fun normalize(text: String): String =
+        text.trim().lowercase().replace(SPACES, " ").replace(TRAILING_PUNCTUATION, "")
+
+    /**
+     * Old timelines (no translations): finds the Dutch + Persian pair for [anchor] inside its `row`.
      * Handles both `persian -> dutch` (e.g. e, a, a, b, e or q, k) and `dutch -> persian`
      * (e.g. word_nl, word_fa, sentence_nl, sentence_fa) layouts.
      */
-    fun extractPair(
-        lesson: Lesson,
-        file: LessonFile,
-        anchorIndex: Int,
-    ): SavedPhrase? {
-        val anchor = lesson.segments.getOrNull(anchorIndex) ?: return null
+    private fun extractPairLegacy(lesson: Lesson, file: LessonFile, anchor: Segment): SavedPhrase? {
         val rowSegs = lesson.segments.filter { it.row == anchor.row }
         if (rowSegs.isEmpty()) return null
 
@@ -86,46 +156,48 @@ object SavedPhrases {
             }
         }
 
-        val dutchEntries = entries.filter { !it.seg.isPersian }
+        val foreignEntries = entries.filter { !it.seg.isPersian }
         val persianEntries = entries.filter { it.seg.isPersian }
 
         val anchorEntry = entries.firstOrNull { anchor in it.members } ?: entries.first()
-        val dutchEntry: Entry?
+        val foreignEntry: Entry?
         val persianEntry: Entry?
 
         if (anchorEntry.seg.isPersian) {
             persianEntry = anchorEntry
             val pos = persianEntries.indexOf(anchorEntry)
-            dutchEntry = when {
-                dutchEntries.isEmpty() -> null
-                dutchEntries.size == persianEntries.size -> dutchEntries[pos]
-                dutchEntries.size == 1 -> dutchEntries[0]
-                else -> dutchEntries.minByOrNull { kotlin.math.abs(it.seg.start - anchorEntry.seg.start) }
+            foreignEntry = when {
+                foreignEntries.isEmpty() -> null
+                foreignEntries.size == persianEntries.size -> foreignEntries[pos]
+                foreignEntries.size == 1 -> foreignEntries[0]
+                else -> foreignEntries.minByOrNull { kotlin.math.abs(it.seg.start - anchorEntry.seg.start) }
             }
         } else {
-            dutchEntry = anchorEntry
-            val pos = dutchEntries.indexOf(anchorEntry)
+            foreignEntry = anchorEntry
+            val pos = foreignEntries.indexOf(anchorEntry)
             persianEntry = when {
                 persianEntries.isEmpty() -> null
-                persianEntries.size == dutchEntries.size -> persianEntries[pos]
+                persianEntries.size == foreignEntries.size -> persianEntries[pos]
                 persianEntries.size == 1 -> persianEntries[0]
                 else -> persianEntries.minByOrNull { kotlin.math.abs(it.seg.start - anchorEntry.seg.start) }
             }
         }
 
-        val dutchSeg = dutchEntry?.seg
+        val foreignSeg = foreignEntry?.seg
         val persianSeg = persianEntry?.seg
-        if (dutchSeg == null && persianSeg == null) return null
+        if (foreignSeg == null && persianSeg == null) return null
 
         return SavedPhrase(
             id = UUID.randomUUID().toString(),
             lessonRelPath = file.relPath,
             lessonTitle = file.title,
             row = anchor.row,
-            dutchText = dutchSeg?.text?.trim().orEmpty(),
-            persianText = persianSeg?.text?.trim().orEmpty(),
-            dutchSlice = dutchSeg?.toSlice(),
-            persianSlice = persianSeg?.toSlice(),
+            foreignText = foreignSeg?.text?.trim().orEmpty(),
+            foreignLang = foreignSeg?.lang ?: "nl",
+            foreignSlice = foreignSeg?.toSlice(),
+            nativeText = persianSeg?.text?.trim().orEmpty(),
+            nativeLang = Languages.PERSIAN,
+            nativeSlice = persianSeg?.toSlice(),
             savedAtMs = System.currentTimeMillis(),
         )
     }
@@ -142,19 +214,34 @@ object SavedPhrases {
         return AudioSlice(startMs, endMs)
     }
 
+    // ---- Loading and changing ----
+
+    /** Loads the phrases of [treeUri] (and, if shown, of every other folder) into the Saved tab. */
     suspend fun load(context: Context, treeUri: Uri?): List<SavedPhrase> = mutex.withLock {
-        val items = withContext(Dispatchers.IO) { readInternal(context, treeUri) }
-        loadedForUri = treeUri?.toString() ?: "local"
-        LessonStore.savedPhrases.value = items
-        items
+        bySource.clear()
+        currentKey = null
+        ensureLoadedLocked(context, treeUri)
+        publishLocked()
+    }
+
+    /**
+     * Applies the view settings ([Prefs.savedAllFolders], [Prefs.savedOnlyToday]) after they changed,
+     * and returns the shown phrases.
+     */
+    suspend fun refreshView(context: Context, treeUri: Uri?): List<SavedPhrase> = mutex.withLock {
+        ensureLoadedLocked(context, treeUri)
+        publishLocked()
     }
 
     suspend fun add(context: Context, treeUri: Uri?, candidate: SavedPhrase): SaveOutcome = mutex.withLock {
-        val current = ensureLoadedLocked(context, treeUri)
+        ensureLoadedLocked(context, treeUri)
+        val key = keyOf(treeUri)
+        val current = bySource[key].orEmpty()
         if (current.any { it.samePhraseAs(candidate) }) return SaveOutcome.ALREADY_SAVED
-        val updated = current + candidate
-        withContext(Dispatchers.IO) { writeInternal(context, treeUri, updated) }
-        LessonStore.savedPhrases.value = updated
+        val updated = current + candidate.copy(source = key, sourceName = sourceName(key))
+        writeSource(context, key, updated)
+        bySource[key] = updated
+        publishLocked()
         SaveOutcome.SAVED
     }
 
@@ -176,73 +263,172 @@ object SavedPhrases {
         add(Calendar.DAY_OF_YEAR, -1)
     }.timeInMillis
 
-    suspend fun removeByIds(context: Context, treeUri: Uri?, ids: Set<String>): List<SavedPhrase> = mutex.withLock {
-        val current = ensureLoadedLocked(context, treeUri)
-        val updated = current.filterNot { it.id in ids }
-        withContext(Dispatchers.IO) { writeInternal(context, treeUri, updated) }
-        LessonStore.savedPhrases.value = updated
-        updated
+    suspend fun removeByIds(context: Context, treeUri: Uri?, ids: Set<String>): List<SavedPhrase> =
+        removeShown(context, treeUri) { it.id in ids }
+
+    /** Deletes the shown phrases saved before [minSavedAtMs]. */
+    suspend fun keepSince(context: Context, treeUri: Uri?, minSavedAtMs: Long): List<SavedPhrase> =
+        removeShown(context, treeUri) { it.savedAtMs < minSavedAtMs }
+
+    /** Deletes every shown phrase (of all folders when they are all shown). */
+    suspend fun clearAll(context: Context, treeUri: Uri?): List<SavedPhrase> =
+        removeShown(context, treeUri) { true }
+
+    /** Removes the shown phrases matching [remove] from the file each one is stored in. */
+    private suspend fun removeShown(
+        context: Context,
+        treeUri: Uri?,
+        remove: (SavedPhrase) -> Boolean,
+    ): List<SavedPhrase> = mutex.withLock {
+        ensureLoadedLocked(context, treeUri)
+        val keys = if (showingAll) bySource.keys.toList() else listOf(keyOf(treeUri))
+        for (key in keys) {
+            val current = bySource[key] ?: continue
+            val updated = current.filterNot { isShown(it) && remove(it) }
+            if (updated.size == current.size) continue
+            writeSource(context, key, updated)
+            bySource[key] = updated
+        }
+        publishLocked()
     }
 
-    suspend fun keepSince(context: Context, treeUri: Uri?, minSavedAtMs: Long): List<SavedPhrase> = mutex.withLock {
-        val current = ensureLoadedLocked(context, treeUri)
-        val updated = current.filter { it.savedAtMs >= minSavedAtMs }
-        withContext(Dispatchers.IO) { writeInternal(context, treeUri, updated) }
-        LessonStore.savedPhrases.value = updated
-        updated
-    }
-
-    suspend fun clearAll(context: Context, treeUri: Uri?): List<SavedPhrase> = mutex.withLock {
-        val updated = emptyList<SavedPhrase>()
-        withContext(Dispatchers.IO) { writeInternal(context, treeUri, updated) }
-        LessonStore.savedPhrases.value = updated
-        updated
-    }
-
-    private suspend fun ensureLoadedLocked(context: Context, treeUri: Uri?): List<SavedPhrase> {
-        val key = treeUri?.toString() ?: "local"
-        if (loadedForUri == key) return LessonStore.savedPhrases.value
-        val items = withContext(Dispatchers.IO) { readInternal(context, treeUri) }
-        loadedForUri = key
-        LessonStore.savedPhrases.value = items
-        return items
-    }
-
-    private fun readInternal(context: Context, treeUri: Uri?): List<SavedPhrase> {
-        val text = readTreeJson(context, treeUri) ?: readLocalJson(context) ?: return emptyList()
-        return parseList(text)
-    }
-
-    private fun writeInternal(context: Context, treeUri: Uri?, phrases: List<SavedPhrase>) {
-        val json = serializeList(phrases)
-        if (treeUri != null) {
-            try {
-                writeTreeJson(context, treeUri, json)
-                return
-            } catch (_: Exception) {
-                // Fall back to app-private storage if SAF permissions are temporarily unavailable.
+    /** Reads what is missing for the current view: the current folder, and the others if shown. */
+    private suspend fun ensureLoadedLocked(context: Context, treeUri: Uri?) {
+        val key = keyOf(treeUri)
+        if (currentKey != key) {
+            bySource.clear()
+            currentKey = key
+        }
+        showingAll = Prefs.savedAllFolders(context)
+        onlyToday = Prefs.savedOnlyToday(context)
+        withContext(Dispatchers.IO) {
+            if (key !in bySource) {
+                // The current folder; falls back to the app-private file as before.
+                val text = treeUri?.let { readTreeJson(context, it) } ?: readLocalJson(context)
+                bySource[key] = text?.let { parseList(it, key, null) }.orEmpty()
+            }
+            if (!showingAll) return@withContext
+            for (otherKey in allSourceKeys(context)) {
+                if (otherKey in bySource) continue
+                bySource[otherKey] = if (otherKey == LOCAL) {
+                    readLocalJson(context)?.let { parseList(it, LOCAL, null) }.orEmpty()
+                } else {
+                    val tree = Uri.parse(otherKey)
+                    readTreeJson(context, tree)?.let { parseList(it, otherKey, tree) }.orEmpty()
+                        .let { resolveAudio(context, tree, it) }
+                }
             }
         }
-        File(context.filesDir, FILE_NAME).writeText(json, Charsets.UTF_8)
     }
+
+    /** Puts the shown phrases (oldest first) into [LessonStore.savedPhrases]. */
+    private fun publishLocked(): List<SavedPhrase> {
+        val current = currentKey?.let { bySource[it] }.orEmpty()
+        val all = if (!showingAll) {
+            current
+        } else {
+            val seen = HashSet<String>()
+            bySource.values.flatten()
+                .filter { seen.add(it.id) } // the local file may also be the current folder's
+                .sortedBy { it.savedAtMs }
+        }
+        val shown = all.filter(::isShown)
+        LessonStore.savedPhrases.value = shown
+        return shown
+    }
+
+    private fun isShown(phrase: SavedPhrase): Boolean = !onlyToday || phrase.savedAtMs >= startOfTodayMs()
+
+    /** The lessons folders the app may still read, and the app-private file. */
+    private fun allSourceKeys(context: Context): List<String> {
+        val trees = context.contentResolver.persistedUriPermissions
+            .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
+            .map { it.uri.toString() }
+        return (trees + LOCAL).distinct()
+    }
+
+    private fun keyOf(treeUri: Uri?): String = treeUri?.toString() ?: LOCAL
+
+    /** "Lessons" for a tree like "primary:Music/Lessons". */
+    private fun sourceName(key: String): String {
+        if (key == LOCAL) return ""
+        return try {
+            DocumentsContract.getTreeDocumentId(Uri.parse(key)).substringAfterLast('/').substringAfterLast(':')
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /** Finds the audio file of each phrase inside [treeUri] (they are not in the current library). */
+    private fun resolveAudio(context: Context, treeUri: Uri, phrases: List<SavedPhrase>): List<SavedPhrase> {
+        if (phrases.isEmpty()) return phrases
+        val listings = HashMap<String, List<Library.Entry>>()
+        fun list(docId: String) = listings.getOrPut(docId) {
+            try {
+                Library.children(context, treeUri, docId)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        val byPath = HashMap<String, Uri?>()
+        val rootId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (_: Exception) {
+            return phrases
+        }
+        return phrases.map { phrase ->
+            val uri = byPath.getOrPut(phrase.lessonRelPath) {
+                var docId: String? = rootId
+                val parts = phrase.lessonRelPath.split('/').filter { it.isNotEmpty() }
+                for (part in parts) {
+                    val parent = docId ?: break
+                    docId = list(parent).firstOrNull { it.name == part }?.id
+                }
+                docId?.takeIf { parts.isNotEmpty() }?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it) }
+            }
+            if (uri != null) phrase.copy(audioUri = uri) else phrase
+        }
+    }
+
+    // ---- Files ----
+
+    private suspend fun writeSource(context: Context, key: String, phrases: List<SavedPhrase>) =
+        withContext(Dispatchers.IO) {
+            val json = serializeList(phrases)
+            if (key != LOCAL) {
+                try {
+                    writeTreeJson(context, Uri.parse(key), json)
+                    return@withContext
+                } catch (e: Exception) {
+                    // Another folder: never let its phrases overwrite the app-private file.
+                    if (key != currentKey) {
+                        Log.w(TAG, "Could not write saved phrases to $key", e)
+                        return@withContext
+                    }
+                    // Current folder: fall back to app-private storage if SAF permissions are unavailable.
+                }
+            }
+            File(context.filesDir, FILE_NAME).writeText(json, Charsets.UTF_8)
+        }
 
     private fun readLocalJson(context: Context): String? {
         val f = File(context.filesDir, FILE_NAME)
         return if (f.exists()) f.readText(Charsets.UTF_8) else null
     }
 
-    private fun readTreeJson(context: Context, treeUri: Uri?): String? {
-        if (treeUri == null) return null
-        return try {
-            val dirId = findDir(context, treeUri, create = false) ?: return null
-            val entry = Library.children(context, treeUri, dirId)
+    private fun readTreeJson(context: Context, treeUri: Uri): String? = try {
+        val dirId = findDir(context, treeUri, create = false)
+        val entry = dirId?.let { id ->
+            Library.children(context, treeUri, id)
                 .firstOrNull { !it.isDir && it.name.equals(FILE_NAME, ignoreCase = true) }
-                ?: return null
-            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, entry.id)
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-        } catch (_: Exception) {
-            null
         }
+        entry?.let {
+            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, it.id)
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { r -> r.readText() }
+        }
+    } catch (_: Exception) {
+        null
     }
 
     private fun writeTreeJson(context: Context, treeUri: Uri, json: String) {
@@ -277,24 +463,32 @@ object SavedPhrases {
         return DocumentsContract.getDocumentId(created)
     }
 
-    private fun parseList(raw: String): List<SavedPhrase> = try {
+    /** Reads the file; entries written before version 2 have dutch and persian fields. */
+    private fun parseList(raw: String, key: String, treeUri: Uri?): List<SavedPhrase> = try {
+        val name = sourceName(key)
         val root = JSONObject(raw)
-        val array = root.optJSONArray("phrases") ?: return emptyList()
+        val array = root.optJSONArray("phrases") ?: JSONArray()
         (0 until array.length()).mapNotNull { i ->
             val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val isOld = !o.has("foreignText") && !o.has("nativeText")
             SavedPhrase(
                 id = o.optString("id").ifEmpty { UUID.randomUUID().toString() },
                 lessonRelPath = o.optString("lessonRelPath", ""),
                 lessonTitle = o.optString("lessonTitle", ""),
                 row = o.optInt("row", 0),
-                dutchText = o.optString("dutchText", ""),
-                persianText = o.optString("persianText", ""),
-                dutchSlice = o.optJSONObject("dutchSlice")?.toSlice(),
-                persianSlice = o.optJSONObject("persianSlice")?.toSlice(),
+                foreignText = o.optString(if (isOld) "dutchText" else "foreignText", ""),
+                foreignLang = Languages.code(o.optString("foreignLang", "nl")),
+                foreignSlice = o.optJSONObject(if (isOld) "dutchSlice" else "foreignSlice")?.toSlice(),
+                nativeText = o.optString(if (isOld) "persianText" else "nativeText", ""),
+                nativeLang = Languages.code(o.optString("nativeLang", Languages.PERSIAN)),
+                nativeSlice = o.optJSONObject(if (isOld) "persianSlice" else "nativeSlice")?.toSlice(),
                 savedAtMs = o.optLong("savedAtMs", 0L),
+                source = key,
+                sourceName = name,
             )
         }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not read saved phrases of ${treeUri ?: key}", e)
         emptyList()
     }
 
@@ -312,14 +506,16 @@ object SavedPhrases {
                 .put("lessonRelPath", p.lessonRelPath)
                 .put("lessonTitle", p.lessonTitle)
                 .put("row", p.row)
-                .put("dutchText", p.dutchText)
-                .put("persianText", p.persianText)
+                .put("foreignText", p.foreignText)
+                .put("foreignLang", p.foreignLang)
+                .put("nativeText", p.nativeText)
+                .put("nativeLang", p.nativeLang)
                 .put("savedAtMs", p.savedAtMs)
-            p.dutchSlice?.let { s ->
-                o.put("dutchSlice", JSONObject().put("startMs", s.startMs).put("endMs", s.endMs))
+            p.foreignSlice?.let { s ->
+                o.put("foreignSlice", JSONObject().put("startMs", s.startMs).put("endMs", s.endMs))
             }
-            p.persianSlice?.let { s ->
-                o.put("persianSlice", JSONObject().put("startMs", s.startMs).put("endMs", s.endMs))
+            p.nativeSlice?.let { s ->
+                o.put("nativeSlice", JSONObject().put("startMs", s.startMs).put("endMs", s.endMs))
             }
             array.put(o)
         }

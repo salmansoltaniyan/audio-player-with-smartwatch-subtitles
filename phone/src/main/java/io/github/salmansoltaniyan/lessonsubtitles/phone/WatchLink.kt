@@ -141,7 +141,8 @@ class WatchSender(private val context: Context, private val scope: CoroutineScop
         val payload = JSONObject()
             .put("seq", lastSeq)
             .put("text", segment?.text ?: "")
-            .put("lang", segment?.lang ?: "dutch")
+            // "persian" for RTL text: older watch apps only know the language names.
+            .put("lang", if (segment?.isRtl == true) "persian" else segment?.lang ?: "nl")
             .put("playing", playing)
             .toString()
             .toByteArray(Charsets.UTF_8)

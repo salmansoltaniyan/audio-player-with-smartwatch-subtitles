@@ -54,6 +54,17 @@ all its sub folders are scanned for audio files, sorted by name (`gang9` comes b
   app); a lesson that was played to the end starts again from the beginning. Drag the bar on the
   Player tab to go to any point, for example back to the start.
 - When the app opens, the last lesson is loaded (paused) at its position.
+- **Saved tab:** tap the subtitle on the watch (or Save in the Player) to save the word or sentence
+  that is shown, with its translation. Only that segment is saved, not the whole row: the app plays
+  its audio and, if the lesson also speaks the translation, that audio too, in the order you choose
+  (Persian → Dutch or Dutch → Persian). Old lessons without translations save the Dutch/Persian
+  pair of the row. Each lessons folder keeps its own `saved/saved_phrases.json`; **⋮ → Show all
+  folders** lists the saved phrases of every lessons folder you have chosen, and **⋮ → Show only
+  today** shows and plays only today's phrases (nothing is deleted).
+- If the lesson does not speak the translation, the Saved tab reads it with the phone's
+  text-to-speech (free, offline; made once and cached). For Persian, install a TTS engine with a
+  Persian voice, e.g. the free *sherpa-onnx TTS Engine* with a Piper `fa_IR` voice, or *eSpeak NG*;
+  the app finds any installed engine that speaks the language.
 
 Playlists are saved in the lessons folder, in `playlists/<name>.json`, so they survive a reinstall and
 can be edited on a computer. Lesson paths are relative to the lessons folder:
@@ -77,8 +88,9 @@ this order:
 
 1. **Inside the MP3:** an ID3v2.3/2.4 tag with a `TXXX` frame whose description is
    `SHADOWING_TIMELINE`; its value is the JSON on one line (UTF-8). No other file is needed.
-2. A JSON file with the same name in the same folder (`lesson.mp3` + `lesson.json`).
-3. A JSON file in the same folder whose `"audio"` field is the audio file's name.
+   New lessons only use this.
+2. (Old lessons) A JSON file with the same name in the same folder (`lesson.mp3` + `lesson.json`).
+3. (Old lessons) A JSON file in the same folder whose `"audio"` field is the audio file's name.
 
 A lesson without any timeline plays without subtitles. To check the tag on a computer:
 `ffprobe -v error -show_entries format_tags=SHADOWING_TIMELINE -of default=nw=1:nk=1 lesson.mp3`
@@ -87,11 +99,13 @@ Example JSON:
 
 ```json
 {
+  "format": "shadowing-timeline",
+  "version": 2,
   "audio": "lesson.mp3",
-  "duration": 467.166,
+  "duration": 120.5,
   "segments": [
-    {"start": 0.0,   "speech_end": 2.544, "end": 3.816,  "row": 1, "tag": "e", "lang": "persian", "text": "سال‌های سال زنده باشد!"},
-    {"start": 3.816, "speech_end": 7.055, "end": 11.913, "row": 1, "tag": "a", "lang": "dutch",   "text": "Lang zal ze leven!"}
+    {"start": 4.128, "speech_end": 6.216, "end": 8.304, "row": 2, "tag": "a", "lang": "nl", "text": "de cursus",
+     "translation": {"lang": "fa", "text": "دورهٔ آموزشی"}}
   ]
 }
 ```
@@ -103,8 +117,9 @@ Example JSON:
 | `end`        | End of the segment; equal to the next segment's `start`. |
 | `row`        | Line number in the lesson (one exercise). |
 | `tag`        | Speaker tag. |
-| `lang`       | `dutch`, `persian`, `english` or `german`; Persian is shown right-to-left. |
+| `lang`       | Language code: `nl`, `fa`, `en` or `de`; Persian (`fa`) is shown right-to-left. Old timelines (no `version`) use `dutch`, `persian`, `english`, `german`. |
 | `text`       | The text to show. |
+| `translation`| Optional (version 2): `{"lang", "text"}`, the translation of `text`. Used by the Saved tab. |
 
 A segment is shown from its `start` until the next segment's `start`, including the pause.
 

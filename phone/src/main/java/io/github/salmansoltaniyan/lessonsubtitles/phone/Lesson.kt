@@ -3,7 +3,15 @@ package io.github.salmansoltaniyan.lessonsubtitles.phone
 import android.net.Uri
 import org.json.JSONObject
 
-/** One spoken line of the lesson. Times are in seconds from the start of the MP3. */
+/** The written translation of a segment (timeline version 2). [lang] is a language code. */
+data class Translation(val lang: String, val text: String) {
+    val isRtl: Boolean get() = Languages.isRtl(lang)
+}
+
+/**
+ * One spoken line of the lesson. Times are in seconds from the start of the MP3.
+ * [lang] is a language code (nl, fa, en, de, ...); old timelines with names are mapped on parse.
+ */
 data class Segment(
     val start: Double,
     val speechEnd: Double,
@@ -12,11 +20,38 @@ data class Segment(
     val tag: String,
     val lang: String,
     val text: String,
+    val translation: Translation? = null,
 ) {
-    val isPersian: Boolean get() = lang.equals("persian", ignoreCase = true)
+    val isPersian: Boolean get() = lang == Languages.PERSIAN
+    val isRtl: Boolean get() = Languages.isRtl(lang)
 }
 
-/** An MP3 file plus its JSON timeline. */
+object Languages {
+    const val PERSIAN = "fa"
+
+    private val NAME_TO_CODE = mapOf(
+        "dutch" to "nl",
+        "persian" to "fa",
+        "farsi" to "fa",
+        "english" to "en",
+        "german" to "de",
+    )
+    private val RTL = setOf("fa", "ar", "he", "ur")
+
+    /** A language code for [value], which may be a code ("nl") or an old name ("dutch"). */
+    fun code(value: String?): String {
+        val v = value?.trim()?.lowercase().orEmpty()
+        if (v.isEmpty()) return "nl"
+        return NAME_TO_CODE[v] ?: v
+    }
+
+    fun isRtl(code: String): Boolean = code(code) in RTL
+
+    /** Short label for the UI, e.g. "NL", "FA". */
+    fun label(code: String): String = code(code).uppercase()
+}
+
+/** An MP3 file plus its timeline (from the ID3 tag or an old JSON file next to it). */
 data class Lesson(
     val audioUri: Uri,
     val title: String,
@@ -69,8 +104,12 @@ data class Lesson(
                     end = end,
                     row = o.optInt("row", 0),
                     tag = o.optString("tag", ""),
-                    lang = o.optString("lang", "dutch"),
+                    lang = Languages.code(o.optString("lang", "nl")),
                     text = o.optString("text", ""),
+                    translation = o.optJSONObject("translation")?.let { t ->
+                        val text = t.optString("text", "").trim()
+                        if (text.isEmpty()) null else Translation(Languages.code(t.optString("lang", "fa")), text)
+                    },
                 )
             }.sortedBy { it.start }
             require(segments.isNotEmpty()) { "The JSON file has no segments." }

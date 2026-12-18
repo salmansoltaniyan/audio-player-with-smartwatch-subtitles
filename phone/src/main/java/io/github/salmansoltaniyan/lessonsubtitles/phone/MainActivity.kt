@@ -527,8 +527,11 @@ class MainActivity : AppCompatActivity() {
             queueInfo.text = getString(R.string.tab_saved)
             lessonTitle.text = active?.lessonTitle ?: getString(R.string.tab_saved)
             segmentText.text = active?.primaryText ?: ""
-            segmentText.textDirection = View.TEXT_DIRECTION_LTR
-            segmentInfo.text = active?.persianText ?: ""
+            val primaryLang = active?.let { if (it.foreignText.isNotEmpty()) it.foreignLang else it.nativeLang }
+            segmentText.textDirection =
+                if (primaryLang != null && Languages.isRtl(primaryLang)) View.TEXT_DIRECTION_RTL
+                else View.TEXT_DIRECTION_LTR
+            segmentInfo.text = active?.nativeText ?: ""
             savePhraseButton.isEnabled = false
             showTime()
             refreshMiniBar()
@@ -548,7 +551,7 @@ class MainActivity : AppCompatActivity() {
             else -> ""
         }
         segmentText.textDirection =
-            if (segment?.lang.equals("persian", ignoreCase = true)) View.TEXT_DIRECTION_RTL
+            if (segment?.isRtl == true) View.TEXT_DIRECTION_RTL
             else View.TEXT_DIRECTION_LTR
         segmentInfo.text = if (lesson == null || segment == null) "" else
             getString(R.string.segment_info, segment.row, index + 1, lesson.segments.size, segment.lang)

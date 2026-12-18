@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
         hasText = text.isNotEmpty()
         subtitle.text = text
         subtitle.textDirection =
-            if (lang.equals("persian", ignoreCase = true)) View.TEXT_DIRECTION_RTL
+            if (lang.lowercase() in RTL_LANGS) View.TEXT_DIRECTION_RTL
             else View.TEXT_DIRECTION_LTR
         refreshStatus()
         refreshKeepScreenOn()
@@ -251,5 +251,7 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
         const val ROTARY_DEBOUNCE_MS = 400L
         const val SAVE_TIMEOUT_MS = 2500L
         const val SAVE_BANNER_MS = 2000L
+        /** Right-to-left languages, by code or by the old names. */
+        val RTL_LANGS = setOf("fa", "persian", "farsi", "ar", "he", "ur")
     }
 }

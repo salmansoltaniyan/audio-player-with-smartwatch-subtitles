@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -65,8 +66,17 @@ class PlaybackService : MediaSessionService() {
         val phraseIndex: Int,
         val phrase: SavedPhrase,
         val isPause: Boolean,
-        val isPersian: Boolean,
+        /** The Persian (native) side of the phrase, else the studied language. */
+        val isNative: Boolean,
+        /** Spoken with text-to-speech (no lesson audio for this side). */
+        val isTts: Boolean = false,
     )
+
+    /** Increased by every saved-playback request, so an older request still making speech gives up. */
+    private var savedBuildToken = 0
+    /** Languages no text-to-speech engine speaks, and texts that failed; not tried again. */
+    private val ttsNoVoice = HashSet<String>()
+    private val ttsFailed = HashSet<Pair<String, String>>()
 
     private var savedMode = false
     private var settingSavedSources = false
@@ -386,7 +396,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Extracts the active Dutch/Persian pair and saves it, notifying the watch and optional callback. */
+    /** Saves the shown segment with its translation (or, for old timelines, its Dutch/Persian pair), notifying the watch and optional callback. */
     fun saveCurrentPhrase(onDone: ((SaveOutcome) -> Unit)? = null) {
         if (savedMode) {
             scope.launch {
@@ -407,7 +417,7 @@ class PlaybackService : MediaSessionService() {
         val spoken = lesson.indexAt(player.currentPosition / 1000.0)
         val shown = lesson.shownIndex(spoken, holdText)
         val anchor = if (shown >= 0) shown else spoken
-        val candidate = SavedPhrases.extractPair(lesson, file, anchor)
+        val candidate = SavedPhrases.extract(lesson, file, anchor)
         if (candidate == null) {
             scope.launch {
                 WatchLink.sendSaveFeedback(this@PlaybackService, "no_pair")
@@ -423,6 +433,7 @@ class PlaybackService : MediaSessionService() {
                 onDone?.invoke(SaveOutcome.NO_PAIR)
                 return@launch
             }
+            if (outcome == SaveOutcome.SAVED) prepareTts(candidate)
             val status = when (outcome) {
                 SaveOutcome.SAVED -> "saved"
                 SaveOutcome.ALREADY_SAVED -> "already_saved"
@@ -433,8 +444,61 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Plays [phrases] as clipped lesson slices interspersed with proportional silence gaps. */
+    /** Phrase sides that have text but no lesson audio: they are spoken with text-to-speech. */
+    private fun ttsNeeds(phrases: List<SavedPhrase>): List<Pair<String, String>> = phrases.flatMap { p ->
+        listOfNotNull(
+            if (p.nativeSlice == null && p.nativeText.isNotBlank()) p.nativeText to p.nativeLang else null,
+            if (p.foreignSlice == null && p.foreignText.isNotBlank()) p.foreignText to p.foreignLang else null,
+        )
+    }.distinct()
+
+    /** Makes the text-to-speech audio of [phrase] in the background, so it plays at once later. */
+    fun prepareTts(phrase: SavedPhrase) {
+        val needs = ttsNeeds(listOf(phrase))
+        if (needs.isEmpty()) return
+        scope.launch { for ((text, lang) in needs) Tts.clip(this@PlaybackService, text, lang) }
+    }
+
+    /**
+     * Plays [phrases] as clipped lesson slices interspersed with proportional silence gaps. A side
+     * without lesson audio is spoken with text-to-speech; missing speech is made first (in the
+     * background, then playback starts).
+     */
     fun playSaved(phrases: List<SavedPhrase>, startPhraseId: String? = null, autoPlay: Boolean = true): Boolean {
+        val token = ++savedBuildToken
+        val missing = ttsNeeds(phrases).filter { (text, lang) ->
+            lang !in ttsNoVoice && (text to lang) !in ttsFailed && Tts.cached(this, text, lang) == null
+        }
+        if (missing.isEmpty()) return buildSaved(phrases, startPhraseId, autoPlay)
+
+        LessonStore.savedStepLabel.value = getString(R.string.saved_preparing_voice)
+        scope.launch {
+            for ((text, lang) in missing) {
+                if (token != savedBuildToken) return@launch
+                if (lang in ttsNoVoice) continue
+                if (Tts.clip(this@PlaybackService, text, lang) == null) {
+                    if (Tts.canSpeak(this@PlaybackService, lang)) {
+                        ttsFailed += text to lang
+                    } else {
+                        ttsNoVoice += lang
+                        Toast.makeText(
+                            this@PlaybackService,
+                            getString(R.string.saved_no_tts_voice, Languages.label(lang)),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+            if (token != savedBuildToken) return@launch
+            if (!buildSaved(phrases, startPhraseId, autoPlay)) {
+                LessonStore.savedStepLabel.value = ""
+                Toast.makeText(this@PlaybackService, R.string.saved_no_playable, Toast.LENGTH_LONG).show()
+            }
+        }
+        return true
+    }
+
+    private fun buildSaved(phrases: List<SavedPhrase>, startPhraseId: String?, autoPlay: Boolean): Boolean {
         val uriByPath = HashMap<String, Uri>()
         Prefs.lastQueue(this)?.items?.forEach { uriByPath[it.relPath] = it.audioUri }
         LessonStore.queue.value?.items?.forEach { uriByPath[it.relPath] = it.audioUri }
@@ -447,45 +511,59 @@ class PlaybackService : MediaSessionService() {
         val sources = mutableListOf<MediaSource>()
         val steps = mutableListOf<SavedStep>()
 
-        fun appendPart(phraseIdx: Int, phrase: SavedPhrase, uri: Uri, slice: AudioSlice?, isPersian: Boolean, mult: Float) {
-            if (slice == null || slice.durationMs <= 0L) return
-            val item = MediaItem.Builder()
-                .setMediaId("saved:${phrase.id}:${if (isPersian) "fa" else "nl"}")
-                .setUri(uri)
-                .setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(slice.startMs)
-                        .setEndPositionMs(slice.endMs)
-                        .build()
-                )
+        fun appendPart(phraseIdx: Int, phrase: SavedPhrase, uri: Uri?, isNative: Boolean, mult: Float) {
+            val slice = if (isNative) phrase.nativeSlice else phrase.foreignSlice
+            val text = if (isNative) phrase.nativeText else phrase.foreignText
+            val lang = if (isNative) phrase.nativeLang else phrase.foreignLang
+            val builder = MediaItem.Builder()
+                .setMediaId("saved:${phrase.id}:$lang")
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(phrase.primaryText)
                         .setArtist(phrase.lessonTitle)
                         .build()
                 )
-                .build()
-            sources += mediaSourceFactory.createMediaSource(item)
-            steps += SavedStep(phraseIdx, phrase, isPause = false, isPersian = isPersian)
+            val durationMs: Long
+            val isTts: Boolean
+            if (slice != null && slice.durationMs > 0L) {
+                // The lesson audio of this side; skipped if the lesson file cannot be found.
+                if (uri == null) return
+                builder.setUri(uri).setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(slice.startMs)
+                        .setEndPositionMs(slice.endMs)
+                        .build()
+                )
+                durationMs = slice.durationMs
+                isTts = false
+            } else {
+                val clip = Tts.cached(this, text, lang) ?: return
+                builder.setUri(Uri.fromFile(clip.file))
+                durationMs = clip.durationMs
+                isTts = true
+            }
+            sources += mediaSourceFactory.createMediaSource(builder.build())
+            steps += SavedStep(phraseIdx, phrase, isPause = false, isNative = isNative, isTts = isTts)
 
             if (mult > 0f) {
-                val pauseMs = (slice.durationMs * mult).toLong()
+                val pauseMs = (durationMs * mult).toLong()
                 if (pauseMs >= 100L) {
                     sources += SilenceMediaSource(pauseMs * 1000L)
-                    steps += SavedStep(phraseIdx, phrase, isPause = true, isPersian = isPersian)
+                    steps += SavedStep(phraseIdx, phrase, isPause = true, isNative = isNative, isTts = isTts)
                 }
             }
         }
 
         val ordered = SavedPhrases.ordered(phrases, Prefs.savedNewestFirst(this))
         for ((idx, phrase) in ordered.withIndex()) {
-            val uri = uriByPath[phrase.lessonRelPath] ?: continue
+            // Phrases of another lessons folder carry their own audio; the rest are in the library.
+            val uri = phrase.audioUri ?: uriByPath[phrase.lessonRelPath]
             if (persianFirst) {
-                appendPart(idx, phrase, uri, phrase.persianSlice, isPersian = true, mult = faMult)
-                appendPart(idx, phrase, uri, phrase.dutchSlice, isPersian = false, mult = nlMult)
+                appendPart(idx, phrase, uri, isNative = true, mult = faMult)
+                appendPart(idx, phrase, uri, isNative = false, mult = nlMult)
             } else {
-                appendPart(idx, phrase, uri, phrase.dutchSlice, isPersian = false, mult = nlMult)
-                appendPart(idx, phrase, uri, phrase.persianSlice, isPersian = true, mult = faMult)
+                appendPart(idx, phrase, uri, isNative = false, mult = nlMult)
+                appendPart(idx, phrase, uri, isNative = true, mult = faMult)
             }
         }
 
@@ -554,6 +632,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun exitSavedMode() {
+        savedBuildToken++
         savedMode = false
         savedSteps = emptyList()
         sentSavedKey = null
@@ -569,12 +648,12 @@ class PlaybackService : MediaSessionService() {
         LessonStore.savedPlayingId.value = step?.phrase?.id
         LessonStore.savedStepLabel.value = when {
             step == null -> ""
-            step.isPersian && step.isPause -> getString(R.string.saved_step_fa_pause)
-            step.isPersian -> getString(R.string.saved_step_fa)
+            step.isNative && step.isPause -> getString(R.string.saved_step_fa_pause)
+            step.isNative -> getString(R.string.saved_step_fa)
             step.isPause -> getString(R.string.saved_step_nl_pause)
             else -> getString(R.string.saved_step_nl)
-        }
-        val key = step?.let { "${it.phrase.id}:${it.isPersian}" }
+        } + if (step != null && step.isTts && !step.isPause) " " + getString(R.string.saved_step_tts) else ""
+        val key = step?.let { "${it.phrase.id}:${it.isNative}" }
         if (key != sentSavedKey || playing != sentSavedPlaying) {
             sentSavedKey = key
             sentSavedPlaying = playing
@@ -584,13 +663,11 @@ class PlaybackService : MediaSessionService() {
 
     private fun savedWatchSegment(step: SavedStep?): Segment? {
         val s = step ?: return null
-        val text = if (s.isPersian) {
-            s.phrase.persianText.ifEmpty { s.phrase.dutchText }
-        } else {
-            s.phrase.dutchText.ifEmpty { s.phrase.persianText }
-        }
+        val p = s.phrase
+        val showNative = if (s.isNative) p.nativeText.isNotEmpty() else p.foreignText.isEmpty()
+        val text = if (showNative) p.nativeText else p.foreignText
         if (text.isEmpty()) return null
-        val lang = if (s.isPersian && s.phrase.persianText.isNotEmpty()) "persian" else "dutch"
+        val lang = if (showNative) p.nativeLang else p.foreignLang
         return Segment(0.0, 0.0, 0.0, s.phrase.row, "", lang, text)
     }
 

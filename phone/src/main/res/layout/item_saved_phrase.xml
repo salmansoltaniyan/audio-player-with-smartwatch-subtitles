@@ -24,20 +24,18 @@
         android:paddingEnd="8dp">
 
         <TextView
-            android:id="@+id/savedDutchText"
+            android:id="@+id/savedForeignText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textAppearance="?attr/textAppearanceBodyLarge"
-            android:textDirection="ltr" />
+            android:textAppearance="?attr/textAppearanceBodyLarge" />
 
         <TextView
-            android:id="@+id/savedPersianText"
+            android:id="@+id/savedNativeText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:textAppearance="?attr/textAppearanceBodyMedium"
-            android:textColor="?android:attr/textColorSecondary"
-            android:textDirection="rtl" />
+            android:textColor="?android:attr/textColorSecondary" />
 
         <TextView
             android:id="@+id/savedMetaText"

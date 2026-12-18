@@ -22,7 +22,8 @@ import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
 /**
- * Saved tab: lists Dutch/Persian phrases bookmarked from lessons, supports newest/oldest order,
+ * Saved tab: lists phrases bookmarked from lessons (of the current lessons folder or of all of them),
+ * supports newest/oldest order,
  * single/multi/date-based/all delete, configurable FA->NL / NL->FA order, per-language silence
  * multipliers, and sliced playback.
  */
@@ -46,7 +47,10 @@ class SavedPanel(private val activity: MainActivity, root: View) {
 
     private val selected = mutableSetOf<String>()
     private var newestFirst = Prefs.savedNewestFirst(activity)
+    private var allFolders = Prefs.savedAllFolders(activity)
+    private var onlyToday = Prefs.savedOnlyToday(activity)
     private val adapter = SavedPhrasesAdapter(
+        showFolder = { allFolders },
         onClick = ::onItemClick,
         onLongClick = ::onItemLongClick,
         onRemove = ::confirmDeleteOne,
@@ -151,15 +155,20 @@ class SavedPanel(private val activity: MainActivity, root: View) {
         sortDirectionButton.isEnabled = hasItems
         sortDirectionButton.alpha = if (hasItems) 1f else 0.4f
         playAllButton.isEnabled = hasItems
-        moreButton.isEnabled = hasItems
-        moreButton.alpha = if (hasItems) 1f else 0.4f
         playerBar.visibility = if (hasItems) View.VISIBLE else View.GONE
 
         val sortLabel = activity.getString(
             if (newestFirst) R.string.saved_sort_newest_first else R.string.saved_sort_oldest_first
-        )
+        ) + (if (allFolders) " · " + activity.getString(R.string.saved_scope_all) else "") +
+            (if (onlyToday) " · " + activity.getString(R.string.saved_scope_today) else "")
         hint.text = if (!hasItems) {
-            activity.getString(R.string.saved_hint_empty)
+            activity.getString(
+                when {
+                    onlyToday -> R.string.saved_hint_empty_today
+                    allFolders -> R.string.saved_hint_empty_all
+                    else -> R.string.saved_hint_empty
+                }
+            )
         } else {
             activity.resources.getQuantityString(R.plurals.saved_hint_count, ordered.size, ordered.size, sortLabel)
         }
@@ -169,7 +178,7 @@ class SavedPanel(private val activity: MainActivity, root: View) {
             ?: ordered.firstOrNull()?.primaryText
             ?: ""
         nowSub.text = when {
-            currentPhrase != null -> listOf(currentPhrase.persianText, stepLabel)
+            currentPhrase != null -> listOf(currentPhrase.nativeText, stepLabel)
                 .filter { it.isNotEmpty() }
                 .joinToString(" · ")
             hasItems -> activity.getString(R.string.saved_step_ready)
@@ -181,14 +190,37 @@ class SavedPanel(private val activity: MainActivity, root: View) {
 
     private fun showMoreMenu() {
         val phrases = LessonStore.savedPhrases.value
-        if (phrases.isEmpty()) return
         PopupMenu(activity, moreButton).apply {
-            menu.add(0, MENU_SELECT, 0, R.string.saved_menu_select)
-            menu.add(0, MENU_KEEP_TODAY, 1, R.string.saved_menu_keep_today)
-            menu.add(0, MENU_KEEP_TWO_DAYS, 2, R.string.saved_menu_keep_two_days)
-            menu.add(0, MENU_DELETE_ALL, 3, R.string.saved_menu_delete_all)
+            menu.add(0, MENU_ALL_FOLDERS, 0, R.string.saved_menu_all_folders).apply {
+                isCheckable = true
+                isChecked = allFolders
+            }
+            menu.add(0, MENU_ONLY_TODAY, 1, R.string.saved_menu_only_today).apply {
+                isCheckable = true
+                isChecked = onlyToday
+            }
+            if (phrases.isNotEmpty()) {
+                menu.add(0, MENU_SELECT, 2, R.string.saved_menu_select)
+                menu.add(0, MENU_KEEP_TODAY, 3, R.string.saved_menu_keep_today)
+                menu.add(0, MENU_KEEP_TWO_DAYS, 4, R.string.saved_menu_keep_two_days)
+                menu.add(0, MENU_DELETE_ALL, 5, R.string.saved_menu_delete_all)
+            }
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
+                    MENU_ALL_FOLDERS -> {
+                        allFolders = !allFolders
+                        Prefs.setSavedAllFolders(activity, allFolders)
+                        activity.toast(activity.getString(if (allFolders) R.string.saved_scope_all else R.string.saved_scope_current))
+                        applyView()
+                        true
+                    }
+                    MENU_ONLY_TODAY -> {
+                        onlyToday = !onlyToday
+                        Prefs.setSavedOnlyToday(activity, onlyToday)
+                        activity.toast(activity.getString(if (onlyToday) R.string.saved_scope_today else R.string.saved_scope_any_day))
+                        applyView()
+                        true
+                    }
                     MENU_SELECT -> {
                         adapter.selecting = true
                         updateSelectionUi()
@@ -210,6 +242,15 @@ class SavedPanel(private val activity: MainActivity, root: View) {
                 }
             }
             show()
+        }
+    }
+
+    /** Shows the phrases for the current view settings; saved playback follows what is shown. */
+    private fun applyView() {
+        endSelection()
+        activity.lifecycleScope.launch {
+            val shown = SavedPhrases.refreshView(activity, activity.lessonsFolder)
+            PlaybackService.instance?.syncSavedAfterRemoval(shown)
         }
     }
 
@@ -396,10 +437,13 @@ class SavedPanel(private val activity: MainActivity, root: View) {
         const val MENU_KEEP_TODAY = 2
         const val MENU_KEEP_TWO_DAYS = 3
         const val MENU_DELETE_ALL = 4
+        const val MENU_ALL_FOLDERS = 5
+        const val MENU_ONLY_TODAY = 6
     }
 }
 
 class SavedPhrasesAdapter(
+    private val showFolder: () -> Boolean,
     private val onClick: (SavedPhrase) -> Unit,
     private val onLongClick: (SavedPhrase) -> Unit,
     private val onRemove: (SavedPhrase) -> Unit,
@@ -436,21 +480,37 @@ class SavedPhrasesAdapter(
             isChecked = phrase.id in selected
         }
 
-        v.findViewById<TextView>(R.id.savedDutchText).apply {
-            val label = phrase.dutchText.ifEmpty { "—" }
+        v.findViewById<TextView>(R.id.savedForeignText).apply {
+            val label = phrase.foreignText.ifEmpty { "—" }
             text = if (isPlaying) "▶ $label" else label
             setTypeface(null, if (isPlaying) Typeface.BOLD else Typeface.NORMAL)
+            textDirection = direction(phrase.foreignLang)
         }
 
-        v.findViewById<TextView>(R.id.savedPersianText).apply {
-            text = phrase.persianText
-            visibility = if (phrase.persianText.isNotEmpty()) View.VISIBLE else View.GONE
+        v.findViewById<TextView>(R.id.savedNativeText).apply {
+            text = phrase.nativeText
+            visibility = if (phrase.nativeText.isNotEmpty()) View.VISIBLE else View.GONE
+            textDirection = direction(phrase.nativeLang)
         }
 
         v.findViewById<TextView>(R.id.savedMetaText).text = buildString {
+            if (showFolder() && phrase.sourceName.isNotEmpty()) append(phrase.sourceName).append(" / ")
             append(phrase.lessonTitle)
-            phrase.persianSlice?.let { append(" · FA ").append("%.1fs".format(it.durationMs / 1000.0)) }
-            phrase.dutchSlice?.let { append(" · NL ").append("%.1fs".format(it.durationMs / 1000.0)) }
+            phrase.nativeSlice?.let {
+                append(" · ").append(Languages.label(phrase.nativeLang)).append(' ')
+                append("%.1fs".format(it.durationMs / 1000.0))
+            }
+            phrase.foreignSlice?.let {
+                append(" · ").append(Languages.label(phrase.foreignLang)).append(' ')
+                append("%.1fs".format(it.durationMs / 1000.0))
+            }
+            // Sides without lesson audio are spoken with text-to-speech.
+            if (phrase.nativeSlice == null && phrase.nativeText.isNotBlank()) {
+                append(" · ").append(Languages.label(phrase.nativeLang)).append(" TTS")
+            }
+            if (phrase.foreignSlice == null && phrase.foreignText.isNotBlank()) {
+                append(" · ").append(Languages.label(phrase.foreignLang)).append(" TTS")
+            }
         }
 
         v.findViewById<ImageButton>(R.id.savedRemoveButton).apply {
@@ -461,4 +521,7 @@ class SavedPhrasesAdapter(
         v.setOnClickListener { onClick(phrase) }
         v.setOnLongClickListener { onLongClick(phrase); true }
     }
+
+    private fun direction(lang: String): Int =
+        if (Languages.isRtl(lang)) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
 }
