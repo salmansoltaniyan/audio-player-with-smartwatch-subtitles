@@ -34,8 +34,8 @@ sealed class TtsResult {
  */
 object Tts {
     private const val TAG = "Tts"
-    private const val INIT_TIMEOUT_MS = 8_000L
-    private const val SYNTH_TIMEOUT_MS = 20_000L
+    private const val INIT_TIMEOUT_MS = 15_000L
+    private const val SYNTH_TIMEOUT_MS = 30_000L
 
     private val mutex = Mutex()
     private val engines = LinkedHashMap<String, TextToSpeech?>() // package -> ready engine (null = failed)
@@ -227,28 +227,43 @@ object Tts {
     /** Writes [text] to [out]; null on success, else the reason. */
     private suspend fun synthesize(tts: TextToSpeech, text: String, out: File): String? {
         val id = "tts-" + System.nanoTime()
-        return withTimeoutOrNull(SYNTH_TIMEOUT_MS) {
-            suspendCancellableCoroutine<String?> { cont ->
+        var started = false
+        // withTimeoutOrNull returns null on timeout, so success is "" here (not null).
+        val outcome = withTimeoutOrNull(SYNTH_TIMEOUT_MS) {
+            suspendCancellableCoroutine<String> { cont ->
+                // Only one synthesis runs at a time (mutex), so a callback without our id is ours too.
+                fun ours(utteranceId: String?) = (utteranceId == null || utteranceId == id) && cont.isActive
                 tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
+                    override fun onStart(utteranceId: String?) {
+                        started = true
+                    }
+
                     override fun onDone(utteranceId: String?) {
-                        if (utteranceId == id && cont.isActive) cont.resume(null)
+                        if (ours(utteranceId)) cont.resume(SYNTH_OK)
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        if (utteranceId == id && cont.isActive) cont.resume("engine error")
+                        if (ours(utteranceId)) cont.resume("engine error")
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
-                        if (utteranceId == id && cont.isActive) cont.resume("engine error $errorCode")
+                        if (ours(utteranceId)) cont.resume("engine error $errorCode")
                     }
                 })
                 val result = tts.synthesizeToFile(text, null, out, id)
                 if (result != TextToSpeech.SUCCESS && cont.isActive) cont.resume("engine refused the text")
             }
-        } ?: "no answer from the engine (timeout)"
+        }
+        return when (outcome) {
+            SYNTH_OK -> null
+            null -> "no answer from the engine after ${SYNTH_TIMEOUT_MS / 1000} s" +
+                if (started) " (it started; file ${out.length()} bytes)" else " (it never started)"
+            else -> outcome
+        }
     }
+
+    private const val SYNTH_OK = ""
 
     private fun durationMs(file: File): Long {
         val fromRetriever = try {
