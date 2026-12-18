@@ -133,7 +133,12 @@
     <string name="saved_step_ready">Tap Play to listen</string>
     <string name="saved_step_tts">(TTS)</string>
     <string name="saved_preparing_voice">Preparing speech…</string>
-    <string name="saved_no_tts_voice">No text-to-speech voice for %1$s on this phone. Install one (e.g. a TTS engine with a Persian voice) and choose it in Android\'s text-to-speech settings.</string>
+    <string name="saved_tts_failed">Text-to-speech could not read some phrases:\n%1$s\nSee ⋮ → Check text-to-speech.</string>
+    <string name="saved_menu_check_tts">Check text-to-speech</string>
+    <string name="saved_tts_checking">Checking text-to-speech…</string>
+    <string name="saved_tts_check_title">Text-to-speech</string>
+    <string name="saved_tts_open_settings">TTS settings</string>
+    <string name="ok">OK</string>
 
     <!-- Updates -->
     <string name="version">v%1$s</string>

@@ -74,9 +74,7 @@ class PlaybackService : MediaSessionService() {
 
     /** Increased by every saved-playback request, so an older request still making speech gives up. */
     private var savedBuildToken = 0
-    /** Languages no text-to-speech engine speaks, and texts that failed; not tried again. */
-    private val ttsNoVoice = HashSet<String>()
-    private val ttsFailed = HashSet<Pair<String, String>>()
+
 
     private var savedMode = false
     private var settingSavedSources = false
@@ -466,28 +464,27 @@ class PlaybackService : MediaSessionService() {
      */
     fun playSaved(phrases: List<SavedPhrase>, startPhraseId: String? = null, autoPlay: Boolean = true): Boolean {
         val token = ++savedBuildToken
-        val missing = ttsNeeds(phrases).filter { (text, lang) ->
-            lang !in ttsNoVoice && (text to lang) !in ttsFailed && Tts.cached(this, text, lang) == null
-        }
+        val missing = ttsNeeds(phrases).filter { (text, lang) -> Tts.cached(this, text, lang) == null }
         if (missing.isEmpty()) return buildSaved(phrases, startPhraseId, autoPlay)
 
         LessonStore.savedStepLabel.value = getString(R.string.saved_preparing_voice)
         scope.launch {
+            val errors = LinkedHashMap<String, Int>() // reason -> count
             for ((text, lang) in missing) {
                 if (token != savedBuildToken) return@launch
-                if (lang in ttsNoVoice) continue
-                if (Tts.clip(this@PlaybackService, text, lang) == null) {
-                    if (Tts.canSpeak(this@PlaybackService, lang)) {
-                        ttsFailed += text to lang
-                    } else {
-                        ttsNoVoice += lang
-                        Toast.makeText(
-                            this@PlaybackService,
-                            getString(R.string.saved_no_tts_voice, Languages.label(lang)),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                    }
+                val result = Tts.clip(this@PlaybackService, text, lang)
+                if (result is TtsResult.Error) {
+                    val reason = "${Languages.label(lang)}: ${result.reason}"
+                    errors[reason] = (errors[reason] ?: 0) + 1
                 }
+            }
+            if (errors.isNotEmpty() && token == savedBuildToken) {
+                val details = errors.entries.joinToString("\n") { (reason, n) -> if (n > 1) "$reason (×$n)" else reason }
+                Toast.makeText(
+                    this@PlaybackService,
+                    getString(R.string.saved_tts_failed, details),
+                    Toast.LENGTH_LONG,
+                ).show()
             }
             if (token != savedBuildToken) return@launch
             if (!buildSaved(phrases, startPhraseId, autoPlay)) {

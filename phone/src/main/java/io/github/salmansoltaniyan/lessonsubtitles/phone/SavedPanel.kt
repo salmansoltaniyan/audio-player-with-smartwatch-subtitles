@@ -1,7 +1,9 @@
 package io.github.salmansoltaniyan.lessonsubtitles.phone
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Typeface
+import android.media.MediaPlayer
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -199,6 +201,7 @@ class SavedPanel(private val activity: MainActivity, root: View) {
                 isCheckable = true
                 isChecked = onlyToday
             }
+            menu.add(0, MENU_CHECK_TTS, 7, R.string.saved_menu_check_tts)
             if (phrases.isNotEmpty()) {
                 menu.add(0, MENU_SELECT, 2, R.string.saved_menu_select)
                 menu.add(0, MENU_KEEP_TODAY, 3, R.string.saved_menu_keep_today)
@@ -212,6 +215,10 @@ class SavedPanel(private val activity: MainActivity, root: View) {
                         Prefs.setSavedAllFolders(activity, allFolders)
                         activity.toast(activity.getString(if (allFolders) R.string.saved_scope_all else R.string.saved_scope_current))
                         applyView()
+                        true
+                    }
+                    MENU_CHECK_TTS -> {
+                        checkTts()
                         true
                     }
                     MENU_ONLY_TODAY -> {
@@ -242,6 +249,47 @@ class SavedPanel(private val activity: MainActivity, root: View) {
                 }
             }
             show()
+        }
+    }
+
+    /** Lists the text-to-speech engines and tests Persian and Dutch; plays the test sentences. */
+    private fun checkTts() {
+        activity.toast(activity.getString(R.string.saved_tts_checking))
+        activity.lifecycleScope.launch {
+            val (report, clips) = Tts.report(
+                activity,
+                linkedMapOf(Languages.PERSIAN to "این یک آزمایش است", "nl" to "Dit is een test"),
+            )
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.saved_tts_check_title)
+                .setMessage(report)
+                .setPositiveButton(R.string.ok, null)
+                .setNeutralButton(R.string.saved_tts_open_settings) { _, _ ->
+                    try {
+                        activity.startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                    } catch (_: Exception) {
+                        activity.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+                    }
+                }
+                .show()
+            playOneAfterAnother(clips.map { it.file })
+        }
+    }
+
+    private fun playOneAfterAnother(files: List<java.io.File>) {
+        val file = files.firstOrNull() ?: return
+        try {
+            MediaPlayer().apply {
+                setDataSource(file.path)
+                setOnCompletionListener {
+                    it.release()
+                    playOneAfterAnother(files.drop(1))
+                }
+                prepare()
+                start()
+            }
+        } catch (_: Exception) {
+            playOneAfterAnother(files.drop(1))
         }
     }
 
@@ -439,6 +487,7 @@ class SavedPanel(private val activity: MainActivity, root: View) {
         const val MENU_DELETE_ALL = 4
         const val MENU_ALL_FOLDERS = 5
         const val MENU_ONLY_TODAY = 6
+        const val MENU_CHECK_TTS = 7
     }
 }
 
