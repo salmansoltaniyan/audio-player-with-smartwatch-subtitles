@@ -141,6 +141,9 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         instance = this
         holdText = Prefs.holdTextDuringPersian(this)
+        // A new service starts with an empty player: a Saved session of an earlier service
+        // (the app process may have outlived it) must not keep the screen in Saved mode.
+        clearSavedState()
 
         // Index seeking makes "previous/next segment" land on the exact time, also in VBR MP3s.
         val extractors = DefaultExtractorsFactory()
@@ -184,7 +187,9 @@ class PlaybackService : MediaSessionService() {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                     if (settingSavedSources) return
-                    if (savedMode) exitSavedMode()
+                    // A lesson queue was loaded: leave Saved mode and drop any Saved playback still
+                    // being prepared (text-to-speech), so it cannot replace the lesson later.
+                    if (savedMode || LessonStore.savedMode.value) exitSavedMode() else savedBuildToken++
                     previousPath = player.currentMediaItem?.mediaId
                     timelines.clear() // a new queue: JSON files may have changed
                     loadTimeline()
@@ -629,6 +634,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun exitSavedMode() {
+        clearSavedState()
+        applyEndMode()
+    }
+
+    private fun clearSavedState() {
         savedBuildToken++
         savedMode = false
         savedSteps = emptyList()
@@ -636,7 +646,6 @@ class PlaybackService : MediaSessionService() {
         LessonStore.savedMode.value = false
         LessonStore.savedPlayingId.value = null
         LessonStore.savedStepLabel.value = ""
-        applyEndMode()
     }
 
     private fun updateSaved() {
@@ -753,6 +762,7 @@ class PlaybackService : MediaSessionService() {
         if (instance === this) instance = null
         handler.removeCallbacks(reopenWatchApp)
         savePosition()
+        clearSavedState()
         handler.removeCallbacks(tick)
         Prefs.prefs(this).unregisterOnSharedPreferenceChangeListener(prefsListener)
         Wearable.getMessageClient(this).removeListener(watchListener)

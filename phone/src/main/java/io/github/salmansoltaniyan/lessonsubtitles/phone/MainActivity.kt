@@ -221,9 +221,8 @@ class MainActivity : AppCompatActivity() {
                         LessonStore.savedPhrases,
                     ) { _, _, _, _ -> }.collect {
                         refreshMiniBar()
-                        if (LessonStore.savedMode.value) {
-                            showSegment(LessonStore.lesson.value, LessonStore.currentIndex.value, LessonStore.currentFile.value)
-                        }
+                        // Also on leaving Saved mode: the lesson's title and seek bar come back at once.
+                        showSegment(LessonStore.lesson.value, LessonStore.currentIndex.value, LessonStore.currentFile.value)
                     }
                 }
                 launch {
