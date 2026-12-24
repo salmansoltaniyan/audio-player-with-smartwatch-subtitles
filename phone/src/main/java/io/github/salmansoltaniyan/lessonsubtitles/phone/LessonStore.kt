@@ -25,6 +25,9 @@ object LessonStore {
     /** Short status label for the active step in Saved mode (e.g. "Persian", "Pause"). */
     val savedStepLabel = MutableStateFlow("")
 
+    /** Whether the current row of the lesson is being looped. Written by PlaybackService. */
+    val loopRow = MutableStateFlow(false)
+
     /** The lessons loaded into the player. Set by MainActivity before it sets the media items. */
     val queue = MutableStateFlow<PlayQueue?>(null)
 

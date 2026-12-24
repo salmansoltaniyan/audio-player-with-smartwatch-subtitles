@@ -34,6 +34,9 @@ object Prefs {
     private const val SAVED_NEWEST_FIRST = "saved_newest_first"
     private const val SAVED_ALL_FOLDERS = "saved_all_folders"
     private const val SAVED_ONLY_TODAY = "saved_only_today"
+    private const val PAUSE_AFTER_NL = "lesson_pause_after_nl"
+    private const val PAUSE_AFTER_FA = "lesson_pause_after_fa"
+    private const val NL_REPEATS = "lesson_nl_repeats"
 
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -57,6 +60,24 @@ object Prefs {
     fun speed(context: Context) = prefs(context).getFloat(SPEED, 1f)
     fun setSpeed(context: Context, speed: Float) = prefs(context).edit().putFloat(SPEED, speed).apply()
     fun isSpeedKey(key: String?) = key == SPEED
+
+    /** Factors for the lesson's silences after Dutch / Persian segments (1 = as in the file). */
+    val PAUSE_FACTORS = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f)
+
+    /** Dutch repeats offered; 0 = as in the file. */
+    val NL_REPEAT_CHOICES = intArrayOf(0, 1, 2, 3, 4)
+
+    fun pauseAfterNl(context: Context) = prefs(context).getFloat(PAUSE_AFTER_NL, 1f)
+    fun setPauseAfterNl(context: Context, value: Float) = prefs(context).edit().putFloat(PAUSE_AFTER_NL, value).apply()
+    fun pauseAfterFa(context: Context) = prefs(context).getFloat(PAUSE_AFTER_FA, 1f)
+    fun setPauseAfterFa(context: Context, value: Float) = prefs(context).edit().putFloat(PAUSE_AFTER_FA, value).apply()
+    fun nlRepeats(context: Context) = prefs(context).getInt(NL_REPEATS, 0)
+    fun setNlRepeats(context: Context, value: Int) = prefs(context).edit().putInt(NL_REPEATS, value).apply()
+
+    fun shapeSettings(context: Context) =
+        LessonShaper.Settings(pauseAfterNl(context), pauseAfterFa(context), nlRepeats(context))
+
+    fun isShapeKey(key: String?) = key == PAUSE_AFTER_NL || key == PAUSE_AFTER_FA || key == NL_REPEATS
 
     /** Shows a speed as "0.8×", "1×", "1.25×". */
     fun speedLabel(speed: Float): String =

@@ -129,6 +129,13 @@
             android:textAppearance="?attr/textAppearanceBodySmall" />
 
         <Button
+            android:id="@+id/loopRowButton"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/loop_row" />
+
+        <Button
             android:id="@+id/savePhraseButton"
             style="@style/Widget.Material3.Button.TextButton.Icon"
             android:layout_width="wrap_content"

@@ -37,6 +37,8 @@ class WatchCommandService : WearableListenerService() {
                 player.handleCommand(command)
             } else if (command == "save") {
                 scope.launch { WatchLink.sendSaveFeedback(app, "no_pair") }
+            } else if (command == "loop") {
+                scope.launch { WatchLink.sendSaveFeedback(app, "loop_none") }
             } else {
                 startPlayback(app)
             }

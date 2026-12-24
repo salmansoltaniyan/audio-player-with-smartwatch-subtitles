@@ -22,7 +22,7 @@ import org.json.JSONObject
 
 /**
  * Shows the text of the segment the phone is playing.
- * Buttons: previous / repeat / next segment.
+ * Buttons: previous / repeat / next segment. Long-press repeat: loop the row on / off.
  * Tap the text: save phrase (or play if idle). Long-press the text: play / pause. Bezel: previous / next.
  */
 class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListener {
@@ -59,7 +59,14 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
         status.setText(R.string.waiting)
 
         findViewById<View>(R.id.prevButton).setOnClickListener { command(it, "prev") }
-        findViewById<View>(R.id.repeatButton).setOnClickListener { command(it, "repeat") }
+        findViewById<View>(R.id.repeatButton).apply {
+            setOnClickListener { command(it, "repeat") }
+            // Long-press: loop the current row until long-pressed again.
+            setOnLongClickListener {
+                command(it, "loop")
+                true
+            }
+        }
         findViewById<View>(R.id.nextButton).setOnClickListener { command(it, "next") }
         subtitle.setOnClickListener { view ->
             if (hasText) saveCommand(view) else command(view, "toggle")
@@ -165,6 +172,15 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
                 R.string.saved_ok
             }
             "already_saved" -> R.string.already_saved
+            "loop_on" -> {
+                subtitle.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                R.string.loop_on
+            }
+            "loop_off" -> R.string.loop_off
+            "loop_none" -> {
+                subtitle.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                R.string.loop_none
+            }
             "no_pair" -> {
                 subtitle.performHapticFeedback(HapticFeedbackConstants.REJECT)
                 R.string.nothing_to_save

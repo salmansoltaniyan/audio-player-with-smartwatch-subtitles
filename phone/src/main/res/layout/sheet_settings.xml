@@ -32,6 +32,27 @@
             android:layout_height="wrap_content"
             android:gravity="start|center_vertical" />
 
+        <Button
+            android:id="@+id/pauseNlButton"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="start|center_vertical" />
+
+        <Button
+            android:id="@+id/pauseFaButton"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="start|center_vertical" />
+
+        <Button
+            android:id="@+id/nlRepeatsButton"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="start|center_vertical" />
+
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/holdTextSwitch"
             android:layout_width="match_parent"

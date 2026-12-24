@@ -22,6 +22,7 @@ Watch controls:
 | Control                     | Action |
 |-----------------------------|--------|
 | ⟲ (middle button)           | Play the current segment again from its start. |
+| Long-press ⟲                | Loop the current row on / off. |
 | ⏮ / ⏭                       | Play the previous / next segment. |
 | Tap the text                | Play / pause. Also works when the phone app is not open: the phone continues the last lesson. |
 | Touch bezel (Galaxy Watch)  | Clockwise: next segment. Counter-clockwise: previous segment. |
@@ -54,6 +55,14 @@ all its sub folders are scanned for audio files, sorted by name (`gang9` comes b
   app); a lesson that was played to the end starts again from the beginning. Drag the bar on the
   Player tab to go to any point, for example back to the start.
 - When the app opens, the last lesson is loaded (paused) at its position.
+- **Silence and repeats** (Player → Settings): *Silence after Dutch* and *Silence after Persian*
+  multiply the silences in the file (`speech_end` to `end`), for example 1.5× makes a 6 s silence
+  9 s. *Dutch repeats* plays each Dutch segment exactly that many times; identical Dutch segments
+  right after each other in the file count as one. The MP3 is not changed: the player only jumps
+  inside it (a longer silence plays the file's own silence again), so the seek bar and the watch
+  subtitles keep working. With everything "as in the file" playback is unchanged.
+- **🔁 Loop row** (Player, or long-press ⟲ on the watch): plays the current row again and again
+  until it is pressed again, or until you go to another row.
 - **Saved tab:** tap the subtitle on the watch (or Save in the Player) to save the word or sentence
   that is shown, with its translation. Only that segment is saved, not the whole row: the app plays
   its audio and, if the lesson also speaks the translation, that audio too, in the order you choose

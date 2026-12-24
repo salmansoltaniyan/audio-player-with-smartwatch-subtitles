@@ -62,6 +62,9 @@ class PlaybackService : MediaSessionService() {
     private var lastSaveMs = 0L
     private var holdText = true
 
+    /** Longer/shorter silences, Dutch repeats and the row loop of the lesson being played. */
+    private lateinit var shaper: LessonShaper
+
     private data class SavedStep(
         val phraseIndex: Int,
         val phrase: SavedPhrase,
@@ -131,6 +134,7 @@ class PlaybackService : MediaSessionService() {
         if (Prefs.isEndModeKey(key)) applyEndMode()
         // The subtitle is found from the media position, so it stays in sync at any speed.
         if (Prefs.isSpeedKey(key)) player.setPlaybackSpeed(Prefs.speed(this))
+        if (Prefs.isShapeKey(key)) shaper.setSettings(Prefs.shapeSettings(this))
         if (Prefs.isHoldTextKey(key)) {
             holdText = Prefs.holdTextDuringPersian(this)
             update()
@@ -164,6 +168,9 @@ class PlaybackService : MediaSessionService() {
 
         applyEndMode()
         player.setPlaybackSpeed(Prefs.speed(this))
+        shaper = LessonShaper(player) { looping -> LessonStore.loopRow.value = looping }
+        shaper.setSettings(Prefs.shapeSettings(this))
+        LessonStore.loopRow.value = false
         Prefs.prefs(this).registerOnSharedPreferenceChangeListener(prefsListener)
 
         player.addListener(object : Player.Listener {
@@ -182,7 +189,10 @@ class PlaybackService : MediaSessionService() {
                 oldPosition: Player.PositionInfo,
                 newPosition: Player.PositionInfo,
                 reason: Int,
-            ) = update()
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && !savedMode) shaper.onSeek(newPosition.positionMs)
+                update()
+            }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
@@ -268,6 +278,7 @@ class PlaybackService : MediaSessionService() {
     /** Publishes the current lesson and loads its JSON timeline. */
     private fun loadTimeline() {
         if (savedMode) {
+            shaper.setLesson(null)
             update()
             return
         }
@@ -278,6 +289,7 @@ class PlaybackService : MediaSessionService() {
 
         val cached = path?.let { timelines[it] }
         LessonStore.lesson.value = cached
+        shaper.setLesson(cached)
         if (cached != null || file == null) {
             update()
             return
@@ -285,8 +297,9 @@ class PlaybackService : MediaSessionService() {
         timelineJob = scope.launch {
             val lesson = withContext(Dispatchers.IO) { readTimeline(file) }
             if (lesson != null) timelines[file.relPath] = lesson
-            if (player.currentMediaItem?.mediaId == file.relPath) {
+            if (player.currentMediaItem?.mediaId == file.relPath && !savedMode) {
                 LessonStore.lesson.value = lesson
+                shaper.setLesson(lesson)
                 update()
             }
         }
@@ -373,6 +386,13 @@ class PlaybackService : MediaSessionService() {
             return
         }
         if (player.mediaItemCount == 0) return
+        if (command == "loop") {
+            val on = toggleLoopRow()
+            scope.launch {
+                WatchLink.sendSaveFeedback(this@PlaybackService, if (on == null) "loop_none" else if (on) "loop_on" else "loop_off")
+            }
+            return
+        }
         if (command == "toggle") {
             if (player.isPlaying) {
                 player.pause()
@@ -397,6 +417,12 @@ class PlaybackService : MediaSessionService() {
             "prev" -> playSegment(lesson, (index - 1).coerceAtLeast(0))
             "next" -> if (index + 1 < lesson.segments.size) playSegment(lesson, index + 1)
         }
+    }
+
+    /** Turns the loop of the current row on or off. Null when there is no lesson timeline (or in Saved mode). */
+    fun toggleLoopRow(): Boolean? {
+        if (savedMode || LessonStore.lesson.value == null) return null
+        return shaper.toggleLoop()
     }
 
     /** Saves the shown segment with its translation (or, for old timelines, its Dutch/Persian pair), notifying the watch and optional callback. */
@@ -572,6 +598,7 @@ class PlaybackService : MediaSessionService() {
         if (sources.isEmpty()) return false
 
         savedMode = true
+        shaper.setLesson(null)
         savedSteps = steps
         sentSavedKey = null
         LessonStore.savedMode.value = true
@@ -763,6 +790,8 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacks(reopenWatchApp)
         savePosition()
         clearSavedState()
+        shaper.release()
+        LessonStore.loopRow.value = false
         handler.removeCallbacks(tick)
         Prefs.prefs(this).unregisterOnSharedPreferenceChangeListener(prefsListener)
         Wearable.getMessageClient(this).removeListener(watchListener)

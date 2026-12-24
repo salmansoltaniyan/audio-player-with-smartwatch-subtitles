@@ -51,6 +51,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playButton: Button
     private lateinit var endModeButton: Button
     private lateinit var speedButton: Button
+    private lateinit var pauseNlButton: Button
+    private lateinit var pauseFaButton: Button
+    private lateinit var nlRepeatsButton: Button
+    private lateinit var loopRowButton: Button
     private lateinit var updateButton: Button
     private lateinit var settingsSheet: BottomSheetDialog
     private lateinit var miniBar: View
@@ -137,6 +141,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.settingsButton).setOnClickListener { settingsSheet.show() }
         endModeButton = settings.findViewById(R.id.endModeButton)
         speedButton = settings.findViewById(R.id.speedButton)
+        pauseNlButton = settings.findViewById(R.id.pauseNlButton)
+        pauseFaButton = settings.findViewById(R.id.pauseFaButton)
+        nlRepeatsButton = settings.findViewById(R.id.nlRepeatsButton)
         updateButton = settings.findViewById(R.id.updateButton)
         miniBar = findViewById(R.id.miniBar)
         miniTitle = findViewById(R.id.miniTitle)
@@ -160,6 +167,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.prevLessonButton).setOnClickListener { previousLesson() }
         findViewById<Button>(R.id.nextLessonButton).setOnClickListener { nextLesson() }
         savePhraseButton = findViewById(R.id.savePhraseButton)
+        loopRowButton = findViewById(R.id.loopRowButton)
+        loopRowButton.setOnClickListener { toggleLoopRow() }
         savePhraseButton.setOnClickListener { saveCurrentPhrase() }
         playButton.setOnClickListener { togglePlay() }
         miniPlay.setOnClickListener { togglePlay() }
@@ -170,6 +179,10 @@ class MainActivity : AppCompatActivity() {
         refreshEndModeButton()
         speedButton.setOnClickListener { chooseSpeed() }
         refreshSpeedButton()
+        pauseNlButton.setOnClickListener { choosePause(isPersian = false) }
+        pauseFaButton.setOnClickListener { choosePause(isPersian = true) }
+        nlRepeatsButton.setOnClickListener { chooseNlRepeats() }
+        refreshShapeButtons()
         updateButton.setOnClickListener { checkForUpdate() }
         settings.findViewById<TextView>(R.id.versionText).text = getString(R.string.version, BuildConfig.VERSION_NAME)
         settings.findViewById<MaterialSwitch>(R.id.autoOpenSwitch).apply {
@@ -224,6 +237,13 @@ class MainActivity : AppCompatActivity() {
                         // Also on leaving Saved mode: the lesson's title and seek bar come back at once.
                         showSegment(LessonStore.lesson.value, LessonStore.currentIndex.value, LessonStore.currentFile.value)
                     }
+                }
+                launch {
+                    combine(LessonStore.loopRow, LessonStore.savedMode) { looping, saved -> looping to saved }
+                        .collect { (looping, saved) ->
+                            loopRowButton.setText(if (looping) R.string.loop_row_on else R.string.loop_row)
+                            loopRowButton.isEnabled = !saved
+                        }
                 }
                 launch {
                     LessonStore.watchConnected.collect { connected ->
@@ -502,6 +522,62 @@ class MainActivity : AppCompatActivity() {
                 dialog.dismiss()
             }
             .show()
+    }
+
+    private fun toggleLoopRow() {
+        val service = PlaybackService.instance
+        if (service == null || !service.hasMedia) {
+            toast(getString(R.string.no_lesson_hint))
+            return
+        }
+        if (service.toggleLoopRow() == null) toast(getString(R.string.loop_row_none))
+    }
+
+    private fun pauseLabel(factor: Float): String {
+        val label = Prefs.speedLabel(factor)
+        return if (factor == 1f) getString(R.string.pause_as_file, label) else label
+    }
+
+    private fun nlRepeatsLabel(count: Int): String =
+        if (count == 0) getString(R.string.nl_repeats_as_file) else getString(R.string.nl_repeats_times, count)
+
+    /** Silence after Dutch or Persian segments, as a factor of the file's silence. */
+    private fun choosePause(isPersian: Boolean) {
+        val factors = Prefs.PAUSE_FACTORS
+        val current = if (isPersian) Prefs.pauseAfterFa(this) else Prefs.pauseAfterNl(this)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(if (isPersian) R.string.pause_fa_title else R.string.pause_nl_title)
+            .setSingleChoiceItems(
+                factors.map { pauseLabel(it) }.toTypedArray(),
+                factors.indexOfFirst { it == current },
+            ) { dialog, which ->
+                // The service applies it.
+                if (isPersian) Prefs.setPauseAfterFa(this, factors[which]) else Prefs.setPauseAfterNl(this, factors[which])
+                refreshShapeButtons()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun chooseNlRepeats() {
+        val choices = Prefs.NL_REPEAT_CHOICES
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.nl_repeats_title)
+            .setSingleChoiceItems(
+                choices.map { nlRepeatsLabel(it) }.toTypedArray(),
+                choices.indexOf(Prefs.nlRepeats(this)),
+            ) { dialog, which ->
+                Prefs.setNlRepeats(this, choices[which]) // the service applies it
+                refreshShapeButtons()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun refreshShapeButtons() {
+        pauseNlButton.text = getString(R.string.pause_nl_button, pauseLabel(Prefs.pauseAfterNl(this)))
+        pauseFaButton.text = getString(R.string.pause_fa_button, pauseLabel(Prefs.pauseAfterFa(this)))
+        nlRepeatsButton.text = getString(R.string.nl_repeats_button, nlRepeatsLabel(Prefs.nlRepeats(this)))
     }
 
     private fun refreshSpeedButton() {
