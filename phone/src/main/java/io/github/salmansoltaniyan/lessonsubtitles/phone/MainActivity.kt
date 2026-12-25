@@ -43,6 +43,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var queueInfo: TextView
     private lateinit var lessonTitle: TextView
     private lateinit var segmentText: TextView
+    private lateinit var translationText: TextView
+
+    /** The translation is shown for this segment (of this lesson) after a tap on the text; hidden when the text changes. */
+    private var translationLesson: Lesson? = null
+    private var translationIndex = -1
     private lateinit var segmentInfo: TextView
     private lateinit var timeText: TextView
     private lateinit var seekBar: SeekBar
@@ -117,6 +122,9 @@ class MainActivity : AppCompatActivity() {
         lessonTitle = findViewById(R.id.lessonTitle)
         segmentText = findViewById(R.id.segmentText)
         segmentInfo = findViewById(R.id.segmentInfo)
+        translationText = findViewById(R.id.translationText)
+        segmentText.setOnClickListener { toggleTranslation() }
+        translationText.setOnClickListener { toggleTranslation() }
         timeText = findViewById(R.id.timeText)
         seekBar = findViewById(R.id.seekBar)
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -602,6 +610,7 @@ class MainActivity : AppCompatActivity() {
             queueInfo.text = getString(R.string.tab_saved)
             lessonTitle.text = active?.lessonTitle ?: getString(R.string.tab_saved)
             segmentText.text = active?.primaryText ?: ""
+            translationText.visibility = View.GONE
             val primaryLang = active?.let { if (it.foreignText.isNotEmpty()) it.foreignLang else it.nativeLang }
             segmentText.textDirection =
                 if (primaryLang != null && Languages.isRtl(primaryLang)) View.TEXT_DIRECTION_RTL
@@ -628,12 +637,45 @@ class MainActivity : AppCompatActivity() {
         segmentText.textDirection =
             if (segment?.isRtl == true) View.TEXT_DIRECTION_RTL
             else View.TEXT_DIRECTION_LTR
+        refreshTranslation(lesson, index)
         segmentInfo.text = if (lesson == null || segment == null) "" else
             getString(R.string.segment_info, segment.row, index + 1, lesson.segments.size, segment.lang)
         showTime()
         refreshMiniBar()
         libraryPanel.setPlaying(file?.relPath)
         playlistsPanel.setPlaying(file?.relPath)
+    }
+
+    /** Tap on the text: show or hide the translation of the segment on screen. */
+    private fun toggleTranslation() {
+        if (LessonStore.savedMode.value) return
+        val lesson = LessonStore.lesson.value ?: return
+        val index = LessonStore.currentIndex.value
+        if (index < 0) return
+        if (translationLesson === lesson && translationIndex == index) {
+            translationLesson = null
+            translationIndex = -1
+        } else {
+            translationLesson = lesson
+            translationIndex = index
+        }
+        refreshTranslation(lesson, index)
+    }
+
+    private fun refreshTranslation(lesson: Lesson?, index: Int) {
+        val shown = lesson != null && index >= 0 && translationLesson === lesson && translationIndex == index
+        if (!shown) {
+            // The text changed: coming back to that segment later starts hidden again.
+            translationLesson = null
+            translationIndex = -1
+            translationText.visibility = View.GONE
+            return
+        }
+        val translation = lesson!!.translationFor(index)
+        translationText.text = translation?.text ?: getString(R.string.no_translation)
+        translationText.textDirection =
+            if (translation?.isRtl == true) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+        translationText.visibility = View.VISIBLE
     }
 
     private fun showTime() {

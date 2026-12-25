@@ -43,6 +43,7 @@
     <string name="nl_repeats_as_file">As in the file</string>
     <string name="nl_repeats_times">%1$d×</string>
     <string name="loop_row">🔁 Loop row</string>
+    <string name="no_translation">No translation for this text</string>
     <string name="loop_row_on">🔁 Looping row</string>
     <string name="loop_row_none">This lesson has no subtitles to find its rows</string>
     <string name="auto_open_watch">Open the app on the watch when playing</string>

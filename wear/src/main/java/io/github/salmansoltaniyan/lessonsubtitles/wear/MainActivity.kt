@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -24,6 +25,7 @@ import org.json.JSONObject
  * Shows the text of the segment the phone is playing.
  * Buttons: previous / repeat / next segment. Long-press repeat: loop the row on / off.
  * Tap the text: save phrase (or play if idle). Long-press the text: play / pause. Bezel: previous / next.
+ * Swipe up on the text: show its translation for a few seconds (swipe down: back).
  */
 class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListener {
 
@@ -43,6 +45,14 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
     private var hasText = false
     private var updating = false
     private var lastRotaryMs = 0L
+
+    /** The text and translation the phone sent last; the translation is shown after a swipe up. */
+    private var currentText = ""
+    private var currentLang = ""
+    private var translation = ""
+    private var translationLang = ""
+    private var showingTranslation = false
+    private val hideTranslation = Runnable { showText() }
 
     private val channelCallback = object : ChannelClient.ChannelCallback() {
         override fun onChannelOpened(channel: ChannelClient.Channel) {
@@ -75,6 +85,25 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
             command(view, "toggle")
             true
         }
+        val minSwipePx = SWIPE_MIN_DP * resources.displayMetrics.density
+        val swipes = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                val start = e1 ?: return false
+                val dy = e2.y - start.y
+                val dx = e2.x - start.x
+                if (kotlin.math.abs(dy) < minSwipePx || kotlin.math.abs(dy) < kotlin.math.abs(dx)) return false
+                if (dy < 0) showTranslation() else showText()
+                return true
+            }
+        })
+        subtitle.setOnTouchListener { view, event ->
+            if (!swipes.onTouchEvent(event)) return@setOnTouchListener false
+            // A swipe: cancel the touch so it is not also taken as a tap (save).
+            val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+            view.onTouchEvent(cancel)
+            cancel.recycle()
+            true
+        }
 
         // Galaxy Watch touch bezel / rotating crown arrive as rotary scroll events.
         root.setOnGenericMotionListener { _, event -> onRotary(event) }
@@ -101,6 +130,7 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
 
     override fun onDestroy() {
         handler.removeCallbacks(clearSaveBanner)
+        handler.removeCallbacks(hideTranslation)
         Wearable.getMessageClient(applicationContext).removeListener(this)
         Wearable.getChannelClient(applicationContext).unregisterChannelCallback(channelCallback)
         super.onDestroy()
@@ -124,7 +154,13 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
                 val text = message.optString("text", "")
                 val lang = message.optString("lang", "dutch")
                 val isPlaying = message.optBoolean("playing", false)
-                runOnUiThread { show(text, lang, isPlaying) }
+                val translationText = message.optString("translation", "")
+                val translationLanguage = message.optString("translation_lang", "")
+                runOnUiThread {
+                    translation = translationText
+                    translationLang = translationLanguage
+                    show(text, lang, isPlaying)
+                }
             }
 
             Protocol.PATH_SAVE_FEEDBACK -> {
@@ -141,12 +177,41 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
     private fun show(text: String, lang: String, isPlaying: Boolean) {
         playing = isPlaying
         hasText = text.isNotEmpty()
+        val sameText = text == currentText
+        currentText = text
+        currentLang = lang
+        // A new text replaces the translation that was shown for the previous one.
+        if (!(showingTranslation && sameText)) showText()
+        refreshStatus()
+        refreshKeepScreenOn()
+    }
+
+    private fun showText() {
+        handler.removeCallbacks(hideTranslation)
+        showingTranslation = false
+        setSubtitle(currentText, currentLang)
+    }
+
+    private fun showTranslation() {
+        if (!hasText) return
+        if (translation.isEmpty()) {
+            subtitle.performHapticFeedback(HapticFeedbackConstants.REJECT)
+            showTemporaryBanner(getString(R.string.no_translation), SAVE_BANNER_MS)
+            return
+        }
+        subtitle.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        showingTranslation = true
+        setSubtitle(translation, translationLang)
+        handler.removeCallbacks(hideTranslation)
+        handler.postDelayed(hideTranslation, TRANSLATION_MS)
+    }
+
+    private fun setSubtitle(text: String, lang: String) {
         subtitle.text = text
         subtitle.textDirection =
             if (lang.lowercase() in RTL_LANGS) View.TEXT_DIRECTION_RTL
             else View.TEXT_DIRECTION_LTR
-        refreshStatus()
-        refreshKeepScreenOn()
+        subtitle.setTextColor(if (showingTranslation) TRANSLATION_COLOR else TEXT_COLOR)
     }
 
     private fun refreshStatus() {
@@ -267,6 +332,10 @@ class MainActivity : ComponentActivity(), MessageClient.OnMessageReceivedListene
         const val ROTARY_DEBOUNCE_MS = 400L
         const val SAVE_TIMEOUT_MS = 2500L
         const val SAVE_BANNER_MS = 2000L
+        const val TRANSLATION_MS = 5000L
+        const val SWIPE_MIN_DP = 30f
+        val TEXT_COLOR = 0xFFFFFFFF.toInt()
+        val TRANSLATION_COLOR = 0xFFFFD54F.toInt()
         /** Right-to-left languages, by code or by the old names. */
         val RTL_LANGS = setOf("fa", "persian", "farsi", "ar", "he", "ur")
     }

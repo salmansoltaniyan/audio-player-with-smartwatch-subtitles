@@ -346,7 +346,7 @@ class PlaybackService : MediaSessionService() {
             sentPlaying = playing
             sentLesson = lesson
             LessonStore.currentIndex.value = index
-            watch.send(lesson?.segments?.getOrNull(index), playing)
+            watch.send(lesson?.segments?.getOrNull(index), playing, lesson?.translationFor(index))
         }
 
         val now = SystemClock.elapsedRealtime()
@@ -370,11 +370,12 @@ class PlaybackService : MediaSessionService() {
     private fun sendCurrent() {
         if (savedMode) {
             val step = savedSteps.getOrNull(player.currentMediaItemIndex)
-            watch.send(savedWatchSegment(step), player.isPlaying)
+            watch.send(savedWatchSegment(step), player.isPlaying, savedWatchTranslation(step))
             return
         }
         val lesson = LessonStore.lesson.value
-        watch.send(lesson?.segments?.getOrNull(LessonStore.currentIndex.value), player.isPlaying)
+        val index = LessonStore.currentIndex.value
+        watch.send(lesson?.segments?.getOrNull(index), player.isPlaying, lesson?.translationFor(index))
     }
 
     val hasMedia: Boolean get() = player.mediaItemCount > 0
@@ -690,7 +691,7 @@ class PlaybackService : MediaSessionService() {
         if (key != sentSavedKey || playing != sentSavedPlaying) {
             sentSavedKey = key
             sentSavedPlaying = playing
-            watch.send(savedWatchSegment(step), playing)
+            watch.send(savedWatchSegment(step), playing, savedWatchTranslation(step))
         }
     }
 
@@ -702,6 +703,14 @@ class PlaybackService : MediaSessionService() {
         if (text.isEmpty()) return null
         val lang = if (showNative) p.nativeLang else p.foreignLang
         return Segment(0.0, 0.0, 0.0, s.phrase.row, "", lang, text)
+    }
+
+    /** The other side of the saved phrase whose text the watch shows. */
+    private fun savedWatchTranslation(step: SavedStep?): Translation? {
+        val shown = savedWatchSegment(step) ?: return null
+        val p = step!!.phrase
+        val (text, lang) = if (shown.text == p.nativeText) p.foreignText to p.foreignLang else p.nativeText to p.nativeLang
+        return if (text.isBlank()) null else Translation(lang, text)
     }
 
     private fun playSegment(lesson: Lesson, index: Int) {

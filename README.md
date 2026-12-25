@@ -23,6 +23,7 @@ Watch controls:
 |-----------------------------|--------|
 | ⟲ (middle button)           | Play the current segment again from its start. |
 | Long-press ⟲                | Loop the current row on / off. |
+| Swipe up on the text        | Show its translation for 5 s (swipe down: back to the text). |
 | ⏮ / ⏭                       | Play the previous / next segment. |
 | Tap the text                | Play / pause. Also works when the phone app is not open: the phone continues the last lesson. |
 | Touch bezel (Galaxy Watch)  | Clockwise: next segment. Counter-clockwise: previous segment. |
@@ -61,6 +62,9 @@ all its sub folders are scanned for audio files, sorted by name (`gang9` comes b
   right after each other in the file count as one. The MP3 is not changed: the player only jumps
   inside it (a longer silence plays the file's own silence again), so the seek bar and the watch
   subtitles keep working. With everything "as in the file" playback is unchanged.
+- **Translation:** tap the text on the Player tab to show its translation under it; tap again to
+  hide it. It hides by itself when the text changes. Old timelines without `translation` show the
+  text of the other language in the same row.
 - **🔁 Loop row** (Player, or long-press ⟲ on the watch): plays the current row again and again
   until it is pressed again, or until you go to another row.
 - **Saved tab:** tap the subtitle on the watch (or Save in the Player) to save the word or sentence

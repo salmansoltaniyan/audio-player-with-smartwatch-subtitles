@@ -136,7 +136,8 @@ class WatchSender(private val context: Context, private val scope: CoroutineScop
     // Based on the clock so it keeps increasing after the service restarts.
     private var lastSeq = 0L
 
-    fun send(segment: Segment?, playing: Boolean) {
+    /** [translation] is shown on the watch when the user swipes up on the text. */
+    fun send(segment: Segment?, playing: Boolean, translation: Translation? = null) {
         lastSeq = maxOf(lastSeq + 1, System.currentTimeMillis())
         val payload = JSONObject()
             .put("seq", lastSeq)
@@ -144,6 +145,8 @@ class WatchSender(private val context: Context, private val scope: CoroutineScop
             // "persian" for RTL text: older watch apps only know the language names.
             .put("lang", if (segment?.isRtl == true) "persian" else segment?.lang ?: "nl")
             .put("playing", playing)
+            .put("translation", translation?.text ?: "")
+            .put("translation_lang", if (translation?.isRtl == true) "persian" else translation?.lang ?: "")
             .toString()
             .toByteArray(Charsets.UTF_8)
 

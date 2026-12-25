@@ -91,6 +91,26 @@ data class Lesson(
         return index
     }
 
+    /**
+     * The translation of segment [index]: its `translation` field, or for old timelines the text of
+     * the nearest segment of the same row in another language (the one after it first). Null if none.
+     */
+    fun translationFor(index: Int): Translation? {
+        val s = segments.getOrNull(index) ?: return null
+        s.translation?.let { return it }
+        var best: Segment? = null
+        var bestScore = Int.MAX_VALUE
+        for ((i, o) in segments.withIndex()) {
+            if (o.row != s.row || o.lang == s.lang || o.text.isBlank()) continue
+            val score = 2 * kotlin.math.abs(i - index) + if (i > index) 0 else 1
+            if (score < bestScore) {
+                bestScore = score
+                best = o
+            }
+        }
+        return best?.let { Translation(it.lang, it.text) }
+    }
+
     companion object {
         fun parse(audioUri: Uri, title: String, json: String): Lesson {
             val root = JSONObject(json)

@@ -9,6 +9,7 @@
     <string name="already_saved">Already saved</string>
     <string name="nothing_to_save">Nothing to save</string>
     <string name="save_failed">Save failed</string>
+    <string name="no_translation">No translation</string>
     <string name="loop_on">🔁 Looping row</string>
     <string name="loop_off">Loop off</string>
     <string name="loop_none">No rows to loop</string>

@@ -38,6 +38,17 @@
         android:textColor="?android:attr/textColorPrimary" />
 
     <TextView
+        android:id="@+id/translationText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingHorizontal="8dp"
+        android:paddingBottom="8dp"
+        android:textAppearance="?attr/textAppearanceTitleMedium"
+        android:textColor="?attr/colorPrimary"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/segmentInfo"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
