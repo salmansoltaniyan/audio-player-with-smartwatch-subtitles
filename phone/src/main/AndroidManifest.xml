@@ -43,6 +43,16 @@
             </intent-filter>
         </service>
 
+        <!-- Headset / Bluetooth play button when the player service is not running (for example
+             a while after pausing): starts the service, which continues the last lesson. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!-- Commands from the watch, also when the app is not running (started by Play services). -->
         <service
             android:name=".WatchCommandService"

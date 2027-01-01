@@ -9,6 +9,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.media3.session.DefaultMediaNotificationProvider
 import org.json.JSONObject
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
@@ -243,6 +245,7 @@ class PlaybackService : MediaSessionService() {
         )
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
+            .setCallback(SessionCallback())
             .build()
 
         watch = WatchSender(this, scope)
@@ -752,15 +755,38 @@ class PlaybackService : MediaSessionService() {
             player.play()
             return true
         }
-        val queue = Prefs.lastQueue(this) ?: return false
-        val last = Prefs.lastPlayed(this)
-        val start = queue.items.indexOfFirst { it.relPath == last?.lessonPath }.coerceAtLeast(0)
-        val positionMs = Prefs.lessonPosition(this, queue.items[start].relPath)
-        LessonStore.queue.value = queue // before the media items: loadTimeline() reads it
-        player.setMediaItems(queue.items.map { it.toMediaItem() }, start, positionMs)
+        val resume = lastQueueItems() ?: return false
+        player.setMediaItems(resume.mediaItems, resume.startIndex, resume.startPositionMs)
         player.prepare()
         player.play()
         return true
+    }
+
+    /** The last played queue, lesson and position; also publishes the queue (loadTimeline() reads it). */
+    private fun lastQueueItems(): MediaSession.MediaItemsWithStartPosition? {
+        val queue = Prefs.lastQueue(this) ?: return null
+        if (queue.items.isEmpty()) return null
+        val last = Prefs.lastPlayed(this)
+        val start = queue.items.indexOfFirst { it.relPath == last?.lessonPath }.coerceAtLeast(0)
+        val positionMs = Prefs.lessonPosition(this, queue.items[start].relPath)
+        LessonStore.queue.value = queue // before the media items
+        return MediaSession.MediaItemsWithStartPosition(queue.items.map { it.toMediaItem() }, start, positionMs)
+    }
+
+    private inner class SessionCallback : MediaSession.Callback {
+        /**
+         * Play was pressed (headset / Bluetooth button, system media controls) while the player is
+         * empty, for example after Android stopped the service a while after pausing: continue
+         * the last lesson where the user stopped.
+         */
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val resume = lastQueueItems()
+                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("No lesson played yet"))
+            return Futures.immediateFuture(resume)
+        }
     }
 
     private fun startForegroundNow() {
